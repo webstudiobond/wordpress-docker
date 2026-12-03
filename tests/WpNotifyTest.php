@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WordPressDocker\Tests;
 
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use WordPressDocker\Notify\WpNotifyMailer;
 
@@ -22,6 +23,8 @@ final class WpNotifyTest extends TestCase
     {
         putenv('NOTIFY_SOCKET_PATH');
         putenv('NOTIFY_MAX_ATTACHMENT_SIZE_MB');
+        putenv('NOTIFY_LOG_LEVEL');
+        $GLOBALS['test_fired_actions'] = [];
         $this->removeDirectory($this->testTmpDir);
         parent::tearDown();
     }
@@ -90,6 +93,8 @@ final class WpNotifyTest extends TestCase
         $this->assertSame($socketFile, $capturedSocket);
         $this->assertIsArray($capturedPayload);
         $this->assertSame(['admin@example.com', 'security@example.org'], $capturedPayload['to']);
+        $this->assertSame([], $capturedPayload['cc']);
+        $this->assertSame([], $capturedPayload['bcc']);
         $this->assertSame('Security Alert', $capturedPayload['subject']);
         $this->assertSame('Suspicious activity detected', $capturedPayload['body_text']);
         $this->assertSame('', $capturedPayload['body_html']);
@@ -523,6 +528,243 @@ final class WpNotifyTest extends TestCase
         );
 
         $this->assertFalse($result);
+    }
+
+    public function testCcAndBccHeadersParsingInStringAndArrayFormats(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        /** @var array<string, mixed>|null $capturedPayload */
+        $capturedPayload = null;
+
+        $transport = function (string $socket, string $payload) use (&$capturedPayload): bool {
+            /** @var array<string, mixed> $decoded */
+            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+            $capturedPayload = $decoded;
+            return true;
+        };
+
+        $mailer = new WpNotifyMailer(socketPath: $socketFile, transport: $transport);
+
+        $headers = "Content-Type: text/html; charset=UTF-8\r\n"
+            . "Cc: Team <team@example.com>, ops@example.net\r\n"
+            . "Bcc: audit@example.org\r\n"
+            . "Bcc: sec1@example.com, sec2@example.net\r\n";
+
+        $result = $mailer->send(
+            to: ['info@example.com, lead@example.org'],
+            subject: 'Form Submission',
+            message: '<p>Message</p>',
+            headers: $headers
+        );
+
+        $this->assertTrue($result);
+        $this->assertIsArray($capturedPayload);
+        $this->assertSame(['info@example.com', 'lead@example.org'], $capturedPayload['to']);
+        $this->assertSame(['Team <team@example.com>', 'ops@example.net'], $capturedPayload['cc']);
+        $this->assertSame(['audit@example.org', 'sec1@example.com', 'sec2@example.net'], $capturedPayload['bcc']);
+
+        $assocResult = $mailer->send(
+            to: '',
+            subject: 'BCC Only Form',
+            message: 'Plain text',
+            headers: [
+                'CC' => 'manager@example.com',
+                'Bcc' => 'hidden@example.org',
+            ]
+        );
+
+        $this->assertTrue($assocResult);
+        $this->assertSame([], $capturedPayload['to']);
+        $this->assertSame(['manager@example.com'], $capturedPayload['cc']);
+        $this->assertSame(['hidden@example.org'], $capturedPayload['bcc']);
+    }
+
+    public function testDebugLoggingAndErrorLoggingWithInjectedLogger(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $debugLogs = [];
+        $logger = function (string $line) use (&$debugLogs): void {
+            $debugLogs[] = $line;
+        };
+
+        putenv('NOTIFY_LOG_LEVEL=debug');
+        $debugMailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: fn(): bool => true,
+            logger: $logger
+        );
+
+        $this->assertTrue($debugMailer->send(
+            to: 'info@example.com',
+            subject: 'Verbose Log Subject',
+            message: 'Body',
+            headers: ['Bcc: audit@example.org', 'Reply-To: user@example.net']
+        ));
+        $this->assertCount(2, $debugLogs);
+        $this->assertStringContainsString('wp-notify dispatching', $debugLogs[0]);
+        $this->assertStringContainsString('bcc=audit@example.org', $debugLogs[0]);
+        $this->assertStringContainsString('wp-notify delivered successfully', $debugLogs[1]);
+
+        putenv('NOTIFY_LOG_LEVEL=info');
+        $infoLogs = [];
+        $infoLogger = function (string $line) use (&$infoLogs): void {
+            $infoLogs[] = $line;
+        };
+
+        $infoMailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: fn(): bool => true,
+            logger: $infoLogger
+        );
+        $this->assertTrue($infoMailer->send('info@example.com', 'Quiet Subject', 'Body'));
+        $this->assertSame([], $infoLogs);
+
+        $failingMailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: fn(): bool => false,
+            logLevel: 'info',
+            logger: $infoLogger
+        );
+        $this->assertFalse($failingMailer->send('info@example.com', 'Fail Subject', 'Body'));
+        $this->assertCount(1, $infoLogs);
+        $this->assertStringContainsString('wp-notify transport returned false', $infoLogs[0]);
+
+        $curlErrorMailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            logger: $infoLogger
+        );
+        $this->assertFalse($curlErrorMailer->send('info@example.com', 'Curl Fail', 'Body'));
+        $this->assertCount(2, $infoLogs);
+        $this->assertStringContainsString('wp-notify curl error:', $infoLogs[1]);
+
+        $missingSocketMailer = new WpNotifyMailer(
+            socketPath: $this->testTmpDir . '/absent.sock',
+            logger: $infoLogger
+        );
+        $this->assertFalse($missingSocketMailer->send('info@example.com', 'Missing', 'Body'));
+        $this->assertCount(3, $infoLogs);
+        $this->assertStringContainsString('wp-notify socket missing:', $infoLogs[2]);
+    }
+
+    public function testGlobalWpMailHandlesNullableArgumentsSafely(): void
+    {
+        $nonExistent = $this->testTmpDir . '/absent.sock';
+        putenv('NOTIFY_SOCKET_PATH=' . $nonExistent);
+
+        $this->assertFalse(wp_mail(null, null, null, null, null));
+    }
+
+    public function testMalformedAndEmptyHeaderValuesAreSkipped(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        /** @var array<string, mixed>|null $capturedPayload */
+        $capturedPayload = null;
+
+        $transport = function (string $socket, string $payload) use (&$capturedPayload): bool {
+            /** @var array<string, mixed> $decoded */
+            $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+            $capturedPayload = $decoded;
+            return true;
+        };
+
+        $mailer = new WpNotifyMailer(socketPath: $socketFile, transport: $transport);
+
+        $result = $mailer->send(
+            to: 'info@example.com',
+            subject: 'Malformed Headers',
+            message: 'Body',
+            headers: [
+                'MalformedHeaderNoColon',
+                'Bcc:   ',
+                'Reply-To: ',
+                'Cc: copy@example.com',
+            ]
+        );
+
+        $this->assertTrue($result);
+        $this->assertIsArray($capturedPayload);
+        $this->assertSame(['copy@example.com'], $capturedPayload['cc']);
+        $this->assertSame([], $capturedPayload['bcc']);
+        $this->assertSame('', $capturedPayload['reply_to']);
+    }
+
+    #[RunInSeparateProcess]
+    public function testTriggerMailFailedFiresWordPressAction(): void
+    {
+        ensure_wordpress_stubs();
+
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $logs = [];
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: fn(): bool => false,
+            logger: function (string $line) use (&$logs): void {
+                $logs[] = $line;
+            }
+        );
+
+        $this->assertFalse($mailer->send('info@example.com', 'Failed Action Subject', 'Body'));
+        $this->assertCount(1, $logs);
+
+        /** @var array<string, list<list<mixed>>> $fired */
+        $fired = $GLOBALS['test_fired_actions'] ?? [];
+        $this->assertArrayHasKey('wp_mail_failed', $fired);
+        $this->assertCount(1, $fired['wp_mail_failed']);
+
+        $wpError = $fired['wp_mail_failed'][0][0] ?? null;
+        $this->assertInstanceOf(\WP_Error::class, $wpError);
+        $this->assertSame('wp_mail_failed', $wpError->get_error_code());
+        $this->assertSame('wp-notify transport returned false', $wpError->get_error_message());
+
+        $errorData = $wpError->get_error_data();
+        $this->assertIsArray($errorData);
+        $this->assertSame('Failed Action Subject', $errorData['subject']);
+    }
+
+    public function testExecuteCurlHandlesSuccessAndHttpErrorResponses(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $cases = [
+            [
+                'executorResult' => ['{"status":"delivered"}', 200, ''],
+                'expectedResult' => true,
+                'expectedLog' => 'wp-notify delivered successfully',
+            ],
+            [
+                'executorResult' => ['{"error":"dispatch failed"}', 502, ''],
+                'expectedResult' => false,
+                'expectedLog' => 'wp-notify http error 502: {"error":"dispatch failed"}',
+            ],
+        ];
+
+        foreach ($cases as $case) {
+            $logs = [];
+            $executorResult = $case['executorResult'];
+            $mailer = new WpNotifyMailer(
+                socketPath: $socketFile,
+                logLevel: 'debug',
+                logger: function (string $line) use (&$logs): void {
+                    $logs[] = $line;
+                },
+                curlExecutor: static function (\CurlHandle $handle) use ($executorResult): array {
+                    return $executorResult;
+                }
+            );
+
+            $actual = $mailer->send('info@example.com', 'Curl Executor Test', 'Body');
+            $this->assertSame($case['expectedResult'], $actual);
+            $this->assertContains($case['expectedLog'], $logs);
+        }
     }
 
     private function removeDirectory(string $path): void

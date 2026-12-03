@@ -23,6 +23,13 @@ function ensure_wordpress_stubs(): void
             ];
         }
     }
+
+    if (!function_exists('do_action')) {
+        function do_action(string $tag, mixed ...$args): void
+        {
+            $GLOBALS['test_fired_actions'][$tag][] = $args;
+        }
+    }
 }
 
 function ensure_wordpress_filter_stubs(): void

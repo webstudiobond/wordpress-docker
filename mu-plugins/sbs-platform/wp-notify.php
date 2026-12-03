@@ -43,12 +43,17 @@ namespace WordPressDocker\Notify {
         /**
          * @param (callable(string, string): bool)|null $transport
          * @param (callable(string): (string|false))|null $mimeDetector
+         * @param (callable(string): void)|null $logger
+         * @param (callable(\CurlHandle): array{string|bool, int, string})|null $curlExecutor
          */
         public function __construct(
             private readonly ?string $socketPath = null,
             private readonly ?int $maxAttachmentSizeMb = null,
             private readonly mixed $transport = null,
-            private readonly mixed $mimeDetector = null
+            private readonly mixed $mimeDetector = null,
+            private readonly ?string $logLevel = null,
+            private readonly mixed $logger = null,
+            private readonly mixed $curlExecutor = null
         ) {
         }
 
@@ -66,25 +71,39 @@ namespace WordPressDocker\Notify {
             string|array $headers = '',
             string|array $attachments = []
         ): bool {
-            $recipients = $this->parseRecipients($to);
-            if ($recipients === []) {
+            $recipients = $this->parseAddressList($to);
+            [$isHtml, $replyTo, $cc, $bcc] = $this->parseHeaders($headers);
+
+            if ($recipients === [] && $cc === [] && $bcc === []) {
+                $this->logDebug('wp-notify skipped: empty recipients (to/cc/bcc)');
                 return false;
             }
 
-            [$isHtml, $replyTo] = $this->parseHeaders($headers);
             $bodyText = $isHtml ? '' : $message;
             $bodyHtml = $isHtml ? $message : '';
 
             $parsedAttachments = $this->parseAttachments($attachments);
             $socket = $this->resolveSocketPath();
 
+            $mailData = [
+                'to' => $recipients,
+                'cc' => $cc,
+                'bcc' => $bcc,
+                'subject' => $subject,
+                'attachments' => $parsedAttachments,
+            ];
+
             if ($socket === '' || \is_link($socket) || !\file_exists($socket)) {
-                \error_log('wp-notify socket missing: ' . $socket);
+                $reason = 'wp-notify socket missing: ' . $socket;
+                $this->log($reason);
+                $this->triggerMailFailed($reason, $mailData);
                 return false;
             }
 
             $payload = [
                 'to' => $recipients,
+                'cc' => $cc,
+                'bcc' => $bcc,
                 'subject' => $subject,
                 'body_text' => $bodyText,
                 'body_html' => $bodyHtml,
@@ -95,63 +114,119 @@ namespace WordPressDocker\Notify {
             try {
                 $jsonData = \json_encode($payload, JSON_THROW_ON_ERROR);
             } catch (\JsonException $e) {
-                \error_log('wp-notify json serialization error: ' . $e->getMessage());
+                $reason = 'wp-notify json serialization error: ' . $e->getMessage();
+                $this->log($reason);
+                $this->triggerMailFailed($reason, $mailData);
                 return false;
             }
 
+            $this->logDebug(\sprintf(
+                'wp-notify dispatching socket=%s to=%s cc=%s bcc=%s reply_to=%s subject=%s html=%s attachments=%d',
+                $socket,
+                \implode(',', $recipients),
+                \implode(',', $cc),
+                \implode(',', $bcc),
+                $replyTo,
+                $subject,
+                $isHtml ? 'true' : 'false',
+                \count($parsedAttachments)
+            ));
+
             if (\is_callable($this->transport)) {
-                return (bool) ($this->transport)($socket, $jsonData);
+                $ok = (bool) ($this->transport)($socket, $jsonData);
+                $errorReason = $ok ? '' : 'wp-notify transport returned false';
+            } else {
+                [$ok, $errorReason] = $this->executeCurl($socket, $jsonData);
             }
 
-            return $this->executeCurl($socket, $jsonData);
+            if (!$ok) {
+                $this->log($errorReason);
+                $this->triggerMailFailed($errorReason, $mailData);
+            } else {
+                $this->logDebug('wp-notify delivered successfully');
+            }
+
+            return $ok;
         }
 
         /**
-         * @param string|array<int|string, string> $to
+         * @param string|array<int|string, string> $addresses
          * @return list<string>
          */
-        private function parseRecipients(string|array $to): array
+        private function parseAddressList(string|array $addresses): array
         {
-            $recipients = [];
-            $rawRecipients = \is_array($to) ? $to : \explode(',', $to);
-            foreach ($rawRecipients as $recipient) {
-                $cleaned = \trim(\str_replace(["\r", "\n", "\0"], '', (string) $recipient));
-                if ($cleaned !== '') {
-                    $recipients[] = $cleaned;
+            $items = [];
+            $rawList = \is_array($addresses) ? $addresses : [$addresses];
+            foreach ($rawList as $entry) {
+                foreach (\explode(',', (string) $entry) as $part) {
+                    $cleaned = \trim(\str_replace(["\r", "\n", "\0"], '', $part));
+                    if ($cleaned !== '') {
+                        $items[] = $cleaned;
+                    }
                 }
             }
 
-            return $recipients;
+            return $items;
         }
 
         /**
          * @param string|array<int|string, string> $headers
-         * @return array{bool, string}
+         * @return array{bool, string, list<string>, list<string>}
          */
         private function parseHeaders(string|array $headers): array
         {
-            $rawHeaders = \is_array($headers)
-                ? $headers
-                : \explode("\n", \str_replace("\r\n", "\n", (string) $headers));
-            $isHtml = false;
-            $replyTo = '';
-
-            foreach ($rawHeaders as $headerLine) {
-                $line = \trim(\str_replace(["\r", "\n", "\0"], '', (string) $headerLine));
-                if ($line === '') {
-                    continue;
+            $normalizedLines = [];
+            if (\is_array($headers)) {
+                foreach ($headers as $key => $value) {
+                    $cleanVal = \trim(\str_replace(["\r", "\n", "\0"], '', (string) $value));
+                    if ($cleanVal === '') {
+                        continue;
+                    }
+                    if (\is_string($key) && !\str_contains($cleanVal, ':')) {
+                        $cleanKey = \trim(\str_replace(["\r", "\n", "\0"], '', $key));
+                        $normalizedLines[] = $cleanKey !== '' ? $cleanKey . ': ' . $cleanVal : $cleanVal;
+                        continue;
+                    }
+                    $normalizedLines[] = $cleanVal;
                 }
-
-                if (\stripos($line, 'content-type:') === 0 && \stripos($line, 'text/html') !== false) {
-                    $isHtml = true;
-                }
-
-                if (\stripos($line, 'reply-to:') === 0) {
-                    $replyTo = \trim(\substr($line, 9));
+            } else {
+                foreach (\explode("\n", \str_replace("\r\n", "\n", (string) $headers)) as $line) {
+                    $cleanLine = \trim(\str_replace(["\r", "\n", "\0"], '', $line));
+                    if ($cleanLine !== '') {
+                        $normalizedLines[] = $cleanLine;
+                    }
                 }
             }
 
-            return [$isHtml, $replyTo];
+            $isHtml = false;
+            $replyTo = '';
+            $cc = [];
+            $bcc = [];
+
+            foreach ($normalizedLines as $line) {
+                $colonPos = \strpos($line, ':');
+                if ($colonPos === false) {
+                    continue;
+                }
+
+                $name = \strtolower(\trim(\substr($line, 0, $colonPos)));
+                $value = \trim(\substr($line, $colonPos + 1));
+                if ($value === '') {
+                    continue;
+                }
+
+                if ($name === 'content-type' && \stripos($value, 'text/html') !== false) {
+                    $isHtml = true;
+                } elseif ($name === 'reply-to') {
+                    $replyTo = $value;
+                } elseif ($name === 'cc') {
+                    \array_push($cc, ...$this->parseAddressList($value));
+                } elseif ($name === 'bcc') {
+                    \array_push($bcc, ...$this->parseAddressList($value));
+                }
+            }
+
+            return [$isHtml, $replyTo, $cc, $bcc];
         }
 
         /**
@@ -277,7 +352,10 @@ namespace WordPressDocker\Notify {
             return $candidate;
         }
 
-        private function executeCurl(string $socketPath, string $jsonData): bool
+        /**
+         * @return array{bool, string}
+         */
+        private function executeCurl(string $socketPath, string $jsonData): array
         {
             \assert($socketPath !== '');
 
@@ -294,10 +372,63 @@ namespace WordPressDocker\Notify {
                 CURLOPT_CONNECTTIMEOUT => 5,
             ]);
 
-            $result = \curl_exec($ch);
-            $statusCode = \curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if (\is_callable($this->curlExecutor)) {
+                /** @var array{string|bool, int, string} $executed */
+                $executed = ($this->curlExecutor)($ch);
+                [$result, $statusCode, $curlErr] = $executed;
+            } else {
+                $result = \curl_exec($ch);
+                $statusCode = \curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $curlErr = \curl_error($ch);
+            }
 
-            return $result !== false && $statusCode === 200;
+            if ($result === false) {
+                return [false, 'wp-notify curl error: ' . $curlErr];
+            }
+
+            if ($statusCode !== 200) {
+                $responseBody = \is_string($result) ? \trim($result) : '';
+                return [false, \sprintf('wp-notify http error %d: %s', $statusCode, $responseBody)];
+            }
+
+            return [true, ''];
+        }
+
+        private function isDebugLoggingEnabled(): bool
+        {
+            if ($this->logLevel !== null) {
+                return \strtolower(\trim($this->logLevel)) === 'debug';
+            }
+
+            $envLevel = \getenv('NOTIFY_LOG_LEVEL', true);
+            return $envLevel !== false && \strtolower(\trim($envLevel)) === 'debug';
+        }
+
+        private function log(string $message): void
+        {
+            if (\is_callable($this->logger)) {
+                ($this->logger)($message);
+                return;
+            }
+
+            \error_log($message);
+        }
+
+        private function logDebug(string $message): void
+        {
+            if ($this->isDebugLoggingEnabled()) {
+                $this->log($message);
+            }
+        }
+
+        /**
+         * @param array<string, mixed> $mailData
+         */
+        private function triggerMailFailed(string $reason, array $mailData): void
+        {
+            if (\function_exists('do_action') && \class_exists(\WP_Error::class)) {
+                \do_action('wp_mail_failed', new \WP_Error('wp_mail_failed', $reason, $mailData));
+            }
         }
     }
 }
@@ -309,20 +440,26 @@ namespace {
         /**
          * Intercepts wp_mail and delivers messages via the wp-notify daemon Unix socket.
          *
-         * @param string|array<int|string, string> $to
-         * @param string $subject
-         * @param string $message
-         * @param string|array<int|string, string> $headers
-         * @param string|array<int|string, string> $attachments
+         * @param string|array<int|string, string>|null $to
+         * @param string|null $subject
+         * @param string|null $message
+         * @param string|array<int|string, string>|null $headers
+         * @param string|array<int|string, string>|null $attachments
          */
         function wp_mail(
-            string|array $to,
-            string $subject,
-            string $message,
-            string|array $headers = '',
-            string|array $attachments = []
+            string|array|null $to,
+            ?string $subject,
+            ?string $message,
+            string|array|null $headers = '',
+            string|array|null $attachments = []
         ): bool {
-            return (new WpNotifyMailer())->send($to, $subject, $message, $headers, $attachments);
+            return (new WpNotifyMailer())->send(
+                $to ?? [],
+                $subject ?? '',
+                $message ?? '',
+                $headers ?? '',
+                $attachments ?? []
+            );
         }
     }
 }
