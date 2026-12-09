@@ -57,7 +57,7 @@ final class UiSanitizer
         private readonly mixed $filterAdder = null,
         mixed $terminator = null,
     ) {
-        $this->terminator = $terminator ?? static fn(): never => exit(0);
+        $this->terminator = $terminator ?? \exit(...);
     }
 
     public function isGoogleFontsDisabled(): bool

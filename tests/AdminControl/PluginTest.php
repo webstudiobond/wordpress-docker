@@ -682,7 +682,8 @@ final class PluginTest extends TestCase
             headerEchoer: static function (string $html) use (&$echoed): void {
                 $echoed .= $html;
             },
-            terminator: static fn(): null => null
+            terminator: static function (): void {
+            }
         );
 
         $reflectionCurrentUser = new \ReflectionMethod($plugin, 'getCurrentUser');

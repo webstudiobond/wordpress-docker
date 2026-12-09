@@ -151,7 +151,7 @@ final class Plugin
         );
 
         $this->profilePostGuard = new ProfilePostGuard(
-            fieldsResolver: fn(?object $user = null): array => $this->getProfileFieldsToRemoveForUser($user),
+            fieldsResolver: $this->getProfileFieldsToRemoveForUser(...),
             currentUserGetter: $this->currentUserGetter !== null
                 ? fn(): ?object => ($this->currentUserGetter)()
                 : fn(): ?object => $this->getCurrentUser(),
@@ -198,7 +198,7 @@ final class Plugin
             registeredBlockTypesGetter: $this->registeredBlockTypesGetter !== null
                 ? fn(): array => ($this->registeredBlockTypesGetter)()
                 : null,
-            hiddenTargetsGetter: fn(string $envKey): array => $this->getHiddenTargetsForCurrentUser($envKey),
+            hiddenTargetsGetter: $this->getHiddenTargetsForCurrentUser(...),
             inlineScriptAdder: $this->inlineScriptAdder !== null
                 ? fn(string $h, string $d, string $p): bool => ($this->inlineScriptAdder)($h, $d, $p)
                 : null,
@@ -269,7 +269,7 @@ final class Plugin
             queriedObjectIdGetter: $this->queriedObjectIdGetter !== null
                 ? fn(): int => ($this->queriedObjectIdGetter)()
                 : null,
-            postRestrictedChecker: fn(int $id): bool => $this->isPostRestrictedForCurrentUser($id),
+            postRestrictedChecker: $this->isPostRestrictedForCurrentUser(...),
             userLoggedInChecker: fn(): bool => $this->isUserLoggedIn(),
             htmlEchoer: function (string $html): void {
                 $this->echoHtml($html);
@@ -337,7 +337,7 @@ final class Plugin
                 ? fn(int $u, string $p): int => ($this->userPostsCountGetter)($u, $p)
                 : null,
             pageNowGetter: fn(): string => $this->getPageNow(),
-            hiddenTargetsGetter: fn(string $envKey): array => $this->getHiddenTargetsForCurrentUser($envKey),
+            hiddenTargetsGetter: $this->getHiddenTargetsForCurrentUser(...),
             dieForbiddenHandler: function (string $message): void {
                 $this->dieForbidden($message);
             },
@@ -368,14 +368,17 @@ final class Plugin
             gutenbergPanelResolver: fn(string $target): ?string => $this->gutenbergControl->resolveGutenbergPanelId(
                 $target
             ),
-            filterAdder: $this->filterAdder !== null
-                ? function (string $tag, mixed $callback, int $prio, int $args): void {
-                    if (\is_callable($callback) || \is_string($callback)) {
-                        ($this->filterAdder)($tag, $callback, $prio, $args);
-                    }
-                } : null,
+            filterAdder: $this->filterAdder !== null ? $this->forwardAddedFilter(...) : null,
             terminator: $this->terminator,
         );
+    }
+
+    private function forwardAddedFilter(string $tag, mixed $callback, int $priority, int $args): void
+    {
+        $filterAdder = $this->filterAdder;
+        if (\is_callable($filterAdder) && (\is_callable($callback) || \is_string($callback))) {
+            $filterAdder($tag, $callback, $priority, $args);
+        }
     }
 
     public function getRuleMatcher(): RuleMatcher

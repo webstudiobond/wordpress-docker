@@ -771,7 +771,8 @@ final class UiSanitizerTest extends TestCase
                 'action' => 'hide',
             ]],
             userMatcher: static fn(array $rule, ?object $user): bool => true,
-            htmlEchoer: static fn(string $html): null => null
+            htmlEchoer: static function (string $html): void {
+            }
         );
 
         $sanitizer->handleAdminHead();
@@ -1083,7 +1084,8 @@ final class UiSanitizerTest extends TestCase
     {
         $called = false;
         $terminatorSanitizer = new UiSanitizer(
-            htmlEchoer: static fn(string $h): null => null,
+            htmlEchoer: static function (string $h): void {
+            },
             terminator: static function () use (&$called): void {
                 $called = true;
             }
