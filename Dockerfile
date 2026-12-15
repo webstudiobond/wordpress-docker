@@ -2,7 +2,7 @@ FROM wordpress:cli-2.12.0-php8.5@sha256:e3cd5078d477e374fee6585135c39abd8ca0fde8
 
 FROM wordpress:7.2.0-php8.5-fpm-alpine@sha256:a86e54c3572c97109f37ac8fb63a518b2d4d85d8e2b3021075899cd146272936 AS wordpress-donor
 
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS wp-guard-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS wp-guard-builder
 
 WORKDIR /src
 
