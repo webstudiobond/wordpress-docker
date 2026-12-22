@@ -131,11 +131,11 @@ case "\$*" in
     exit 1
     ;;
   ca_empty)
-    : >"\$3"
+    : >"\$4"
     exit 0
     ;;
   *)
-    printf 'CERT\n' >"\$3"
+    printf 'CERT\n' >"\$4"
     exit 0
     ;;
   esac

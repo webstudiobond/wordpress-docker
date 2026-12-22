@@ -189,7 +189,7 @@ verify_ca_bundle() {
   local ca_bundle
   ca_bundle="${SMOKE_TMP_DIR}/ca-certificates.crt"
   printf '[smoke] Verifying CA certificate bundle exists in container\n'
-  docker cp "${SMOKE_CID}:/etc/ssl/certs/ca-certificates.crt" "${ca_bundle}" >/dev/null || die "Failed to copy CA bundle from container"
+  docker cp -L "${SMOKE_CID}:/usr/lib/ssl/cert.pem" "${ca_bundle}" >/dev/null || die "Failed to copy CA bundle from container"
   test -s "${ca_bundle}" || die "CA bundle is empty"
 }
 

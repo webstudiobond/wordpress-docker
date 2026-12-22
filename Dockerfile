@@ -262,6 +262,11 @@ RUN set -eux; \
     for opt_etc in /etc/ssl/openssl.cnf /etc/services /etc/protocols /etc/fonts; do \
         if [ -e "$opt_etc" ]; then cp -a "$opt_etc" "/out${opt_etc}"; fi; \
     done; \
+    mkdir -p /out/usr/lib/ssl; \
+    ln -sfn /etc/ssl/certs/ca-certificates.crt /out/etc/ssl/cert.pem; \
+    ln -sfn /etc/ssl/certs/ca-certificates.crt /out/usr/lib/ssl/cert.pem; \
+    ln -sfn /etc/ssl/certs /out/usr/lib/ssl/certs; \
+    if [ -e /etc/ssl/openssl.cnf ]; then ln -sfn /etc/ssl/openssl.cnf /out/usr/lib/ssl/openssl.cnf; fi; \
     for opt_share in /usr/share/zoneinfo /usr/share/fontconfig; do \
         if [ -e "$opt_share" ]; then cp -a "$opt_share" "/out${opt_share}"; fi; \
     done; \
@@ -273,7 +278,8 @@ RUN set -eux; \
 FROM scratch AS fpm
 
 ENV LC_ALL=C.UTF-8 \
-    LANG=C.UTF-8
+    LANG=C.UTF-8 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 COPY --from=fpm-rootfs /out/ /
 COPY --from=wp-guard-builder --chmod=0555 /bin/wp-guard /usr/local/bin/wp-guard
