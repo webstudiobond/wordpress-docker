@@ -3,6 +3,10 @@ name: Build and Publish Docker Images
 on:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: webstudiobond/wordpress
@@ -23,25 +27,27 @@ jobs:
       cli_image_base: ${{ steps.extract.outputs.cli_image_base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Extract versions from Dockerfile
         id: extract
         run: |
-          WP_VER=$(sed -nE 's/^FROM wordpress:([0-9]+(\.[0-9]+)+).* AS wordpress-donor.*/\1/p' Dockerfile)
-          WPCLI_VER=$(sed -nE 's/^FROM wordpress:cli-([0-9]+(\.[0-9]+)+).* AS wpcli-donor.*/\1/p' Dockerfile)
-          IMAGE_BASE=$(echo "${REGISTRY}/${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')
-          CLI_IMAGE_BASE=$(echo "${REGISTRY}/${IMAGE_CLI_NAME}" | tr '[:upper:]' '[:lower:]')
+          WP_VER="$(sed -nE 's/^FROM wordpress:([0-9]+(\.[0-9]+)+).* AS wordpress-donor.*/\1/p' Dockerfile)"
+          WPCLI_VER="$(sed -nE 's/^FROM wordpress:cli-([0-9]+(\.[0-9]+)+).* AS wpcli-donor.*/\1/p' Dockerfile)"
+          IMAGE_BASE="$(printf '%s/%s' "${REGISTRY}" "${IMAGE_NAME}" | tr '[:upper:]' '[:lower:]')"
+          CLI_IMAGE_BASE="$(printf '%s/%s' "${REGISTRY}" "${IMAGE_CLI_NAME}" | tr '[:upper:]' '[:lower:]')"
 
-          [ -n "${WP_VER}" ]    || { echo "ERROR: failed to parse WordPress version"; exit 1; }
-          [ -n "${WPCLI_VER}" ] || { echo "ERROR: failed to parse WP-CLI version"; exit 1; }
+          test -n "${WP_VER}" || { printf 'ERROR: failed to parse WordPress version\n' >&2; exit 1; }
+          test -n "${WPCLI_VER}" || { printf 'ERROR: failed to parse WP-CLI version\n' >&2; exit 1; }
 
-          echo "wp_ver=${WP_VER}"         >> "$GITHUB_OUTPUT"
-          echo "wpcli_ver=${WPCLI_VER}"   >> "$GITHUB_OUTPUT"
-          echo "image_base=${IMAGE_BASE}" >> "$GITHUB_OUTPUT"
-          echo "cli_image_base=${CLI_IMAGE_BASE}" >> "$GITHUB_OUTPUT"
+          printf 'wp_ver=%s\n' "${WP_VER}" >>"${GITHUB_OUTPUT}"
+          printf 'wpcli_ver=%s\n' "${WPCLI_VER}" >>"${GITHUB_OUTPUT}"
+          printf 'image_base=%s\n' "${IMAGE_BASE}" >>"${GITHUB_OUTPUT}"
+          printf 'cli_image_base=%s\n' "${CLI_IMAGE_BASE}" >>"${GITHUB_OUTPUT}"
 
   build:
-    name: Build (${{ matrix.platform }})
+    name: Build (PHP ${{ matrix.php_version }}, ${{ matrix.platform }})
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -53,13 +59,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: linux/amd64
+          - php_version: '8.5'
+            platform: linux/amd64
             push_tag_suffix: -amd64
-          - platform: linux/arm64
+          - php_version: '8.5'
+            platform: linux/arm64
+            push_tag_suffix: -arm64
+          - php_version: '8.6'
+            platform: linux/amd64
+            push_tag_suffix: -amd64
+          - php_version: '8.6'
+            platform: linux/arm64
             push_tag_suffix: -arm64
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
@@ -71,22 +87,45 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push FPM platform image
+      - name: Build FPM platform image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: fpm
-          push: true
+          load: true
+          push: false
           platforms: ${{ matrix.platform }}
+          build-args: |
+            PHP_VERSION=${{ matrix.php_version }}
           tags: |
-            ${{ needs.prepare.outputs.image_base }}:${{ needs.prepare.outputs.wp_ver }}${{ matrix.push_tag_suffix }}
+            ${{ needs.prepare.outputs.image_base }}:${{ needs.prepare.outputs.wp_ver }}-php${{ matrix.php_version }}${{ matrix.push_tag_suffix }}
           provenance: false
           labels: |
             org.opencontainers.image.title=WordPress FPM
-            org.opencontainers.image.description=Hardened decoupled WordPress PHP-FPM runtime
-            org.opencontainers.image.version=${{ needs.prepare.outputs.wp_ver }}
+            org.opencontainers.image.description=Hardened decoupled WordPress PHP-FPM runtime (PHP ${{ matrix.php_version }})
+            org.opencontainers.image.version=${{ needs.prepare.outputs.wp_ver }}-php${{ matrix.php_version }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=MIT
+
+      - name: Smoke-test FPM image
+        env:
+          IMAGE_BASE: ${{ needs.prepare.outputs.image_base }}
+          WP_VER: ${{ needs.prepare.outputs.wp_ver }}
+          PHP_VER: ${{ matrix.php_version }}
+          ARCH_SUFFIX: ${{ matrix.push_tag_suffix }}
+        run: |
+          TAG="${IMAGE_BASE}:${WP_VER}-php${PHP_VER}${ARCH_SUFFIX}"
+          .github/scripts/smoke-test-fpm.sh "${TAG}" "${PHP_VER}"
+
+      - name: Push FPM platform image
+        env:
+          IMAGE_BASE: ${{ needs.prepare.outputs.image_base }}
+          WP_VER: ${{ needs.prepare.outputs.wp_ver }}
+          PHP_VER: ${{ matrix.php_version }}
+          ARCH_SUFFIX: ${{ matrix.push_tag_suffix }}
+        run: |
+          TAG="${IMAGE_BASE}:${WP_VER}-php${PHP_VER}${ARCH_SUFFIX}"
+          docker push "${TAG}"
 
       - name: Build and push CLI platform image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -95,13 +134,15 @@ jobs:
           target: cli
           push: true
           platforms: ${{ matrix.platform }}
+          build-args: |
+            PHP_VERSION=${{ matrix.php_version }}
           tags: |
-            ${{ needs.prepare.outputs.cli_image_base }}:${{ needs.prepare.outputs.wpcli_ver }}${{ matrix.push_tag_suffix }}
+            ${{ needs.prepare.outputs.cli_image_base }}:${{ needs.prepare.outputs.wpcli_ver }}-php${{ matrix.php_version }}${{ matrix.push_tag_suffix }}
           provenance: false
           labels: |
             org.opencontainers.image.title=WordPress CLI
-            org.opencontainers.image.description=Decoupled WP-CLI tool for hardened WordPress runtime
-            org.opencontainers.image.version=${{ needs.prepare.outputs.wpcli_ver }}
+            org.opencontainers.image.description=Decoupled WP-CLI tool for hardened WordPress runtime (PHP ${{ matrix.php_version }})
+            org.opencontainers.image.version=${{ needs.prepare.outputs.wpcli_ver }}-php${{ matrix.php_version }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.licenses=MIT
 
@@ -121,24 +162,38 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Create FPM multi-arch manifest
+      - name: Create FPM multi-arch manifests
+        env:
+          IMAGE_BASE: ${{ needs.prepare.outputs.image_base }}
+          WP_VER: ${{ needs.prepare.outputs.wp_ver }}
         run: |
-          BASE=${{ needs.prepare.outputs.image_base }}
-          VER=${{ needs.prepare.outputs.wp_ver }}
+          docker buildx imagetools create \
+            --tag "${IMAGE_BASE}:${WP_VER}-php8.5" \
+            --tag "${IMAGE_BASE}:${WP_VER}" \
+            --tag "${IMAGE_BASE}:latest" \
+            "${IMAGE_BASE}:${WP_VER}-php8.5-amd64" \
+            "${IMAGE_BASE}:${WP_VER}-php8.5-arm64"
 
           docker buildx imagetools create \
-            --tag "${BASE}:${VER}" \
-            --tag "${BASE}:latest" \
-            "${BASE}:${VER}-amd64" \
-            "${BASE}:${VER}-arm64"
+            --tag "${IMAGE_BASE}:${WP_VER}-php8.6" \
+            --tag "${IMAGE_BASE}:php8.6" \
+            "${IMAGE_BASE}:${WP_VER}-php8.6-amd64" \
+            "${IMAGE_BASE}:${WP_VER}-php8.6-arm64"
 
-      - name: Create CLI multi-arch manifest
+      - name: Create CLI multi-arch manifests
+        env:
+          CLI_IMAGE_BASE: ${{ needs.prepare.outputs.cli_image_base }}
+          WPCLI_VER: ${{ needs.prepare.outputs.wpcli_ver }}
         run: |
-          BASE=${{ needs.prepare.outputs.cli_image_base }}
-          CLI_VER=${{ needs.prepare.outputs.wpcli_ver }}
+          docker buildx imagetools create \
+            --tag "${CLI_IMAGE_BASE}:${WPCLI_VER}-php8.5" \
+            --tag "${CLI_IMAGE_BASE}:${WPCLI_VER}" \
+            --tag "${CLI_IMAGE_BASE}:latest" \
+            "${CLI_IMAGE_BASE}:${WPCLI_VER}-php8.5-amd64" \
+            "${CLI_IMAGE_BASE}:${WPCLI_VER}-php8.5-arm64"
 
           docker buildx imagetools create \
-            --tag "${BASE}:${CLI_VER}" \
-            --tag "${BASE}:latest" \
-            "${BASE}:${CLI_VER}-amd64" \
-            "${BASE}:${CLI_VER}-arm64"
+            --tag "${CLI_IMAGE_BASE}:${WPCLI_VER}-php8.6" \
+            --tag "${CLI_IMAGE_BASE}:php8.6" \
+            "${CLI_IMAGE_BASE}:${WPCLI_VER}-php8.6-amd64" \
+            "${CLI_IMAGE_BASE}:${WPCLI_VER}-php8.6-arm64"

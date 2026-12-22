@@ -15,6 +15,7 @@
     </testsuites>
     <source>
         <include>
+            <file>.github/scripts/smoke-test-fpm.php</file>
             <file>mu-plugins/sbs-loader.php</file>
             <file>prepend/sbs-prepend.php</file>
             <directory>mu-plugins/sbs-platform</directory>

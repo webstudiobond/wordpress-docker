@@ -19,6 +19,7 @@ mariadb/
 mariadb-backup/
 tmp/
 .wp-cli/
+.envrc
 
 .phpunit.cache/
 vendor/
@@ -40,3 +41,6 @@ clover.xml
 go.work
 go.work.sum
 /wp-guard
+.bashunit/
+coverage/
+coverage-html/

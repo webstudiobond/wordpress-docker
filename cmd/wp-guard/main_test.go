@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/webstudiobond/wp-guard/internal/healthcheck"
 	"github.com/webstudiobond/wp-guard/internal/manifest"
 )
 
@@ -548,6 +549,84 @@ func TestGetEnvOrDefault(t *testing.T) {
 	if got := getEnvOrDefault("NON_EXISTENT_VAR_123", "default_val"); got != "default_val" {
 		t.Fatalf("expected default_val, got %s", got)
 	}
+}
+
+func mockHealthcheckSuccess(_ context.Context, _ healthcheck.Config) error {
+	return nil
+}
+
+func mockHealthcheckFailure(_ context.Context, _ healthcheck.Config) error {
+	return errors.New("simulated probe failure")
+}
+
+func TestRunCLI_Healthcheck(t *testing.T) {
+	ctx := context.Background()
+
+	tests := []struct {
+		mockFn   func(context.Context, healthcheck.Config) error
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{
+			name:     "valid probe succeeds",
+			args:     []string{"--socket", "/tmp/test.sock", "--path", "/ping", "--expect", "pong", "--timeout", "2s"},
+			mockFn:   mockHealthcheckSuccess,
+			wantCode: 0,
+		},
+		{
+			name:     "probe failure returns exit 1",
+			args:     nil,
+			mockFn:   mockHealthcheckFailure,
+			wantCode: 1,
+		},
+		{
+			name:     "invalid flag returns exit 2",
+			args:     []string{"--unknown-flag"},
+			mockFn:   mockHealthcheckSuccess,
+			wantCode: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			oldRun := runHealthcheck
+			runHealthcheck = tc.mockFn
+			t.Cleanup(func() {
+				runHealthcheck = oldRun
+			})
+
+			var stdout, stderr bytes.Buffer
+			cmdArgs := append([]string{"healthcheck"}, tc.args...)
+			code := RunCLI(ctx, cmdArgs, nil, &stdout, &stderr)
+			if code != tc.wantCode {
+				t.Fatalf("expected exit code %d, got %d (stderr: %s)", tc.wantCode, code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestDefaultRunHealthcheck(t *testing.T) {
+	t.Run("missing socket returns error", func(t *testing.T) {
+		err := defaultRunHealthcheck(context.Background(), healthcheck.Config{
+			SocketPath: filepath.Join(t.TempDir(), "missing.sock"),
+		})
+		if err == nil {
+			t.Fatal("expected error for missing socket")
+		}
+	})
+
+	t.Run("success returns nil", func(t *testing.T) {
+		oldCheck := checkHealth
+		checkHealth = mockHealthcheckSuccess
+		t.Cleanup(func() {
+			checkHealth = oldCheck
+		})
+
+		if err := defaultRunHealthcheck(context.Background(), healthcheck.Config{}); err != nil {
+			t.Fatalf("expected nil error, got %v", err)
+		}
+	})
 }
 
 func TestRunMainAndMain(t *testing.T) {

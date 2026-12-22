@@ -1,4 +1,8 @@
-.PHONY: composer-install composer-update composer-lock composer-audit composer-outdated php-lint phpcs phpcs-fix phpstan php-test php-verify php-coverage go-check go-test go-vulncheck go-verify go-coverage go-build docker-lint compose-validate security-trivy secrets-scan verify clean coverage
+SHELL_SCRIPTS := $(shell find .github/scripts -type f -name '*.sh')
+TEST_SCRIPTS  := $(shell find tests -type f -name '*.sh')
+ALL_SCRIPTS   := $(SHELL_SCRIPTS) $(TEST_SCRIPTS)
+
+.PHONY: composer-install composer-update composer-lock composer-audit composer-outdated php-lint phpcs phpcs-fix phpstan php-test php-verify php-coverage go-check go-test go-vulncheck go-verify go-coverage go-build shell-lint shell-fmt shell-test shell-coverage shell-verify docker-lint compose-validate security-trivy secrets-scan verify clean coverage
 
 composer-install:
 	composer install --no-interaction --prefer-dist
@@ -55,6 +59,22 @@ go-verify: go-check go-test go-vulncheck
 go-build:
 	CGO_ENABLED=0 go build -ldflags="-s -w" -trimpath -o bin/wp-guard ./cmd/wp-guard
 
+shell-lint:
+	shellcheck --enable=all -x $(ALL_SCRIPTS)
+	shfmt -d -s -i 2 $(ALL_SCRIPTS)
+
+shell-fmt:
+	shfmt -w -s -i 2 $(ALL_SCRIPTS)
+
+shell-test:
+	bashunit tests/
+
+shell-coverage:
+	rm -rf coverage
+	bashunit tests/ --coverage --coverage-paths .github/scripts
+
+shell-verify: shell-lint shell-test
+
 docker-lint:
 	hadolint Dockerfile
 
@@ -77,9 +97,9 @@ security-trivy:
 secrets-scan:
 	gitleaks detect --source . --no-git --no-color -v --redact
 
-verify: docker-lint php-verify go-verify security-trivy secrets-scan
+verify: docker-lint php-verify go-verify shell-verify security-trivy secrets-scan
 
-coverage: php-coverage go-coverage
+coverage: php-coverage go-coverage shell-coverage
 
 clean:
-	rm -rf .phpunit.cache .phpcs-cache coverage coverage-html coverage.xml clover.xml coverage.html *.out .gocache bin/
+	rm -rf .phpunit.cache .phpcs-cache .bashunit coverage coverage-html coverage.xml clover.xml coverage.html *.out .gocache bin/

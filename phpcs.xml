@@ -2,6 +2,7 @@
 <ruleset name="WordPressDocker">
     <description>Coding standards for WordPress Docker infrastructure scripts</description>
 
+    <file>.github/scripts/smoke-test-fpm.php</file>
     <file>tests</file>
     <file>examples/data/wp-config.php.example</file>
     <file>mu-plugins</file>

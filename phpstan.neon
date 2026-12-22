@@ -1,10 +1,12 @@
 parameters:
     level: 9
     paths:
+        - .github/scripts/smoke-test-fpm.php
         - examples/data/wp-config.php.example
         - mu-plugins/sbs-loader.php
         - mu-plugins/sbs-platform
         - prepend/sbs-prepend.php
     scanFiles:
+        - stubs/Imagick_Stub.php
         - stubs/WP_Error.php
 

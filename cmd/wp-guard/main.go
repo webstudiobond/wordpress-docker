@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/webstudiobond/wp-guard/internal/healthcheck"
 	"github.com/webstudiobond/wp-guard/internal/manifest"
 	"github.com/webstudiobond/wp-guard/internal/superadmin"
 	"github.com/webstudiobond/wp-guard/internal/syncer"
@@ -53,6 +54,45 @@ func defaultComputeSuperadminHash(idStr, loginStr, salt string) (string, error) 
 }
 
 var computeSuperadminHash = defaultComputeSuperadminHash
+
+var checkHealth = healthcheck.Check
+
+func defaultRunHealthcheck(ctx context.Context, cfg healthcheck.Config) error {
+	if err := checkHealth(ctx, cfg); err != nil {
+		return fmt.Errorf("healthcheck failed: %w", err)
+	}
+	return nil
+}
+
+var runHealthcheck = defaultRunHealthcheck
+
+func runHealthcheckCommand(ctx context.Context, args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	socketPath := fs.String("socket", healthcheck.DefaultSocketPath, "Path to PHP-FPM Unix socket")
+	scriptPath := fs.String("path", healthcheck.DefaultScriptPath, "FastCGI script path to probe")
+	expectedBody := fs.String("expect", healthcheck.DefaultExpectedBody, "Expected trimmed response body")
+	timeout := fs.Duration("timeout", healthcheck.DefaultTimeout, "Probe timeout duration")
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	cfg := healthcheck.Config{
+		SocketPath:   *socketPath,
+		ScriptPath:   *scriptPath,
+		ExpectedBody: *expectedBody,
+		Timeout:      *timeout,
+	}
+
+	if err := runHealthcheck(ctx, cfg); err != nil {
+		printMsg(stderr, "[wp-guard] %v\n", err)
+		return 1
+	}
+
+	return 0
+}
 
 func getEnvOrDefault(envKey, defaultVal string) string {
 	if val, ok := os.LookupEnv(envKey); ok && val != "" {
@@ -240,6 +280,8 @@ func RunCLI(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return runManifestCommand(ctx, args[1:], stdout, stderr)
 	case "superadmin":
 		return runSuperadminCommand(ctx, args[1:], stdin, stdout, stderr)
+	case "healthcheck":
+		return runHealthcheckCommand(ctx, args[1:], stderr)
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return 0
@@ -257,6 +299,7 @@ Commands:
   sync                  Synchronize and verify WordPress core files (default)
   manifest generate     Generate core integrity manifest JSON
   superadmin            Generate HMAC-SHA512 hash for Docker Secrets
+  healthcheck           Probe PHP-FPM FastCGI ping endpoint over Unix socket
 
 Options for sync:
   --source <dir>        Donor WordPress directory (default: /usr/src/wordpress)
@@ -266,6 +309,12 @@ Options for sync:
 
 Options for superadmin:
   --salt-file <path>    Salt secret path (default: /run/secrets/auth_salt)
+
+Options for healthcheck:
+  --socket <path>       PHP-FPM Unix socket path (default: /var/run/sockets/php/php-fpm.sock)
+  --path <path>         FastCGI script path (default: /ping)
+  --expect <text>       Expected response body (default: pong)
+  --timeout <duration>  Probe timeout duration (default: 3s)
 `)
 }
 
