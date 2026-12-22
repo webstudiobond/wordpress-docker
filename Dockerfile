@@ -76,6 +76,7 @@ RUN set -eux; \
         "php${PHP_VERSION}-mbstring" \
         "php${PHP_VERSION}-xml" \
         "php${PHP_VERSION}-gd" \
+        libheif-plugin-aomenc \
         libheif-plugin-dav1d \
         libheif-plugin-libde265; \
     apt-get purge -y --auto-remove curl gnupg; \
