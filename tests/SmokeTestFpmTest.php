@@ -55,15 +55,13 @@ final class SmokeTestFpmTest extends TestCase
 
     private function buildHappyProbes(array $overrides = []): array
     {
-        require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
-
         $defaults = [
             'expected' => '8.5',
             'actual' => '8.5',
             'extension_loaded' => static fn (string $ext): bool => in_array($ext, self::REQUIRED_EXTS, true),
             'imagick_class_exists' => static fn (): bool => true,
-            'imagick_factory' => static fn (): \Imagick => new \Imagick(),
-            'imagick_pixel_factory' => static fn (string $color): \ImagickPixel => new \ImagickPixel($color),
+            'imagick_formats' => static fn (): array => ['JPEG', 'PNG', 'GIF', 'WEBP', 'AVIF', 'HEIC'],
+            'imagick_encode' => static fn (string $enc): string => 'stub-blob',
             'gd_info' => static fn (): array => [
                 'JPEG Support' => true,
                 'PNG Support' => true,
@@ -132,17 +130,8 @@ final class SmokeTestFpmTest extends TestCase
 
     public function testImagickMissingAndBlockedFormats(): void
     {
-        require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
-
-        $badImagick = new class extends \Imagick {
-            public function queryFormats(mixed $pattern = '*'): array
-            {
-                return ['MVG', 'MSL', 'URL', 'PDF', 'PS', 'XPS'];
-            }
-        };
-
         $this->runScript([
-            'imagick_factory' => static fn (): \Imagick => $badImagick,
+            'imagick_formats' => static fn (): array => ['MVG', 'MSL', 'URL', 'PDF', 'PS', 'XPS'],
         ]);
 
         $this->assertSame(500, $this->capturedStatus);
@@ -159,17 +148,8 @@ final class SmokeTestFpmTest extends TestCase
 
     public function testImagickEmptyBlob(): void
     {
-        require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
-
-        $emptyImagick = new class extends \Imagick {
-            public function getImageBlob(): string
-            {
-                return '';
-            }
-        };
-
         $this->runScript([
-            'imagick_factory' => static fn (): \Imagick => $emptyImagick,
+            'imagick_encode' => static fn (string $enc): string => '',
         ]);
 
         $this->assertSame(500, $this->capturedStatus);
@@ -180,17 +160,10 @@ final class SmokeTestFpmTest extends TestCase
 
     public function testImagickThrowsExceptionDuringEncode(): void
     {
-        require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
-
-        $failingImagick = new class extends \Imagick {
-            public function setImageFormat(mixed $format): bool
-            {
-                throw new \RuntimeException('encode boom');
-            }
-        };
-
         $this->runScript([
-            'imagick_factory' => static fn (): \Imagick => $failingImagick,
+            'imagick_encode' => static function (string $enc): string {
+                throw new \RuntimeException('encode boom');
+            },
         ]);
 
         $this->assertSame(500, $this->capturedStatus);
@@ -251,7 +224,9 @@ final class SmokeTestFpmTest extends TestCase
     #[PreserveGlobalState(false)]
     public function testDefaultProductionProbesErrorResponse(): void
     {
-        require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
+        if (!class_exists(\Imagick::class, false)) {
+            require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
+        }
         putenv('SBS_TEST_MODE');
         putenv('EXPECTED_PHP_VERSION=9.9');
 
@@ -271,15 +246,14 @@ final class SmokeTestFpmTest extends TestCase
     #[PreserveGlobalState(false)]
     public function testDefaultRespondSuccessResponse(): void
     {
-        require_once dirname(__DIR__) . '/stubs/Imagick_Stub.php';
         putenv('SBS_TEST_MODE=1');
         $GLOBALS['sbs_smoke_probes'] = [
             'expected' => '8.5',
             'actual' => '8.5',
             'extension_loaded' => static fn (string $ext): bool => in_array($ext, self::REQUIRED_EXTS, true),
             'imagick_class_exists' => static fn (): bool => true,
-            'imagick_factory' => static fn (): \Imagick => new \Imagick(),
-            'imagick_pixel_factory' => static fn (string $color): \ImagickPixel => new \ImagickPixel($color),
+            'imagick_formats' => static fn (): array => ['JPEG', 'PNG', 'GIF', 'WEBP', 'AVIF', 'HEIC'],
+            'imagick_encode' => static fn (string $enc): string => 'stub-blob',
             'gd_info' => static fn (): array => [
                 'JPEG Support' => true,
                 'PNG Support' => true,

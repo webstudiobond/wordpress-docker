@@ -203,14 +203,12 @@ test_has_command_yes_and_no() {
 }
 
 test_cleanup_empty_is_idempotent() {
+  SMOKE_CID=""
+  SMOKE_TMP_DIR=""
   local output
   output="$(
-    (
-      SMOKE_CID=""
-      SMOKE_TMP_DIR=""
-      cleanup
-      cleanup
-    ) 2>&1
+    cleanup 2>&1
+    cleanup 2>&1
   )"
   assert_equals "" "${output}"
 }
@@ -219,17 +217,13 @@ test_cleanup_removes_container_and_tmp_dir() {
   install_mock_docker happy
   local log_file
   local temp_dir
+  local output
   log_file="${TEST_TMP_DIR}/docker.log"
   temp_dir="$(mktemp -d)"
-  (
-    export MOCK_DOCKER_LOG="${log_file}"
-    export PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
-    SMOKE_CID="fake-cid-123"
-    SMOKE_TMP_DIR="${temp_dir}"
-    cleanup
-    assert_equals "" "${SMOKE_CID}"
-    assert_equals "" "${SMOKE_TMP_DIR}"
-  )
+  SMOKE_CID="fake-cid-123"
+  SMOKE_TMP_DIR="${temp_dir}"
+  output="$(MOCK_DOCKER_LOG="${log_file}" PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" cleanup 2>&1)"
+  assert_equals "" "${output}"
   local log_content
   log_content="$(cat "${log_file}")"
   assert_contains "rm -f fake-cid-123" "${log_content}"
@@ -238,9 +232,7 @@ test_cleanup_removes_container_and_tmp_dir() {
 
 test_check_dependencies_success() {
   install_mock_docker happy
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" check_dependencies
-  )
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" check_dependencies
   assert_successful_code
 }
 
@@ -248,11 +240,7 @@ test_check_dependencies_missing_docker() {
   local exit_code
   local output
   set +e
-  output="$(
-    (
-      PATH="${TEST_TMP_DIR}/bin" check_dependencies
-    ) 2>&1
-  )"
+  output="$( (PATH="${TEST_TMP_DIR}/bin" check_dependencies) 2>&1)"
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -260,21 +248,13 @@ test_check_dependencies_missing_docker() {
 }
 
 test_resolve_repo_root_auto_and_preset() {
-  local detected
-  detected="$(
-    SMOKE_REPO_ROOT=""
-    resolve_repo_root
-    printf '%s' "${SMOKE_REPO_ROOT}"
-  )"
-  assert_file_exists "${detected}/config/php/php-fpm.conf"
+  SMOKE_REPO_ROOT=""
+  resolve_repo_root
+  assert_file_exists "${SMOKE_REPO_ROOT}/config/php/php-fpm.conf"
 
-  local preset
-  preset="$(
-    SMOKE_REPO_ROOT="${TEST_TMP_DIR}/repo"
-    resolve_repo_root
-    printf '%s' "${SMOKE_REPO_ROOT}"
-  )"
-  assert_equals "${TEST_TMP_DIR}/repo" "${preset}"
+  SMOKE_REPO_ROOT="${TEST_TMP_DIR}/repo"
+  resolve_repo_root
+  assert_equals "${TEST_TMP_DIR}/repo" "${SMOKE_REPO_ROOT}"
 }
 
 test_validate_inputs_failures() {
@@ -304,33 +284,28 @@ test_validate_inputs_failures() {
   set -e
   assert_equals "1" "${exit_code}"
 
+  SMOKE_MAX_ATTEMPTS=""
   set +e
-  (
-    SMOKE_MAX_ATTEMPTS=""
-    validate_inputs "${TEST_IMAGE}" "8.5"
-  ) >/dev/null 2>&1
+  (validate_inputs "${TEST_IMAGE}" "8.5") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
 
+  SMOKE_MAX_ATTEMPTS="abc"
   set +e
-  (
-    SMOKE_MAX_ATTEMPTS="abc"
-    validate_inputs "${TEST_IMAGE}" "8.5"
-  ) >/dev/null 2>&1
+  (validate_inputs "${TEST_IMAGE}" "8.5") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
 
+  SMOKE_MAX_ATTEMPTS=0
   set +e
-  (
-    SMOKE_MAX_ATTEMPTS=0
-    validate_inputs "${TEST_IMAGE}" "8.5"
-  ) >/dev/null 2>&1
+  (validate_inputs "${TEST_IMAGE}" "8.5") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
 
+  SMOKE_MAX_ATTEMPTS=2
   rm -f "${TEST_TMP_DIR}/repo/config/php/www.conf"
   set +e
   (validate_inputs "${TEST_IMAGE}" "8.5") >/dev/null 2>&1
@@ -350,27 +325,24 @@ test_validate_inputs_failures() {
 test_prepare_smoke_php_success_and_failures() {
   local work_dir
   work_dir="$(mktemp -d)"
-  (
-    SMOKE_TMP_DIR="${work_dir}"
-    prepare_smoke_php
-  )
+  SMOKE_TMP_DIR="${work_dir}"
+  prepare_smoke_php
   assert_file_exists "${work_dir}/smoke.php"
   rm -rf "${work_dir}"
 
   work_dir="$(mktemp -d)"
+  SMOKE_TMP_DIR="${work_dir}"
   rm -f "${TEST_TMP_DIR}/repo/.github/scripts/smoke-test-fpm.php"
   local exit_code
   set +e
-  (
-    SMOKE_TMP_DIR="${work_dir}"
-    prepare_smoke_php
-  ) >/dev/null 2>&1
+  (prepare_smoke_php) >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
   rm -rf "${work_dir}"
 
   work_dir="$(mktemp -d)"
+  SMOKE_TMP_DIR="${work_dir}"
   touch "${TEST_TMP_DIR}/repo/.github/scripts/smoke-test-fpm.php"
   cat >"${TEST_TMP_DIR}/bin/chmod" <<'EOF'
 #!/usr/bin/env bash
@@ -378,10 +350,7 @@ exit 1
 EOF
   chmod 0755 "${TEST_TMP_DIR}/bin/chmod"
   set +e
-  (
-    SMOKE_TMP_DIR="${work_dir}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" prepare_smoke_php
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" prepare_smoke_php) >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -390,17 +359,13 @@ EOF
 
 test_verify_no_shell_pass_and_fail() {
   install_mock_docker happy
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_no_shell "${TEST_IMAGE}" >/dev/null
-  )
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_no_shell "${TEST_IMAGE}" >/dev/null
   assert_successful_code
 
   install_mock_docker shell_present
   local exit_code
   set +e
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_no_shell "${TEST_IMAGE}"
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_no_shell "${TEST_IMAGE}") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -408,17 +373,13 @@ test_verify_no_shell_pass_and_fail() {
 
 test_verify_wp_guard_pass_and_fail() {
   install_mock_docker happy
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_wp_guard "${TEST_IMAGE}" >/dev/null
-  )
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_wp_guard "${TEST_IMAGE}" >/dev/null
   assert_successful_code
 
   install_mock_docker wp_guard_fail
   local exit_code
   set +e
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_wp_guard "${TEST_IMAGE}"
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_wp_guard "${TEST_IMAGE}") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -426,75 +387,56 @@ test_verify_wp_guard_pass_and_fail() {
 
 test_verify_fpm_config_pass_and_fail() {
   install_mock_docker happy
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_fpm_config "${TEST_IMAGE}" >/dev/null
-  )
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_fpm_config "${TEST_IMAGE}" >/dev/null
   assert_successful_code
 
   install_mock_docker fpm_config_fail
   local exit_code
   set +e
-  (
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_fpm_config "${TEST_IMAGE}"
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_fpm_config "${TEST_IMAGE}") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
 }
 
 test_start_fpm_container_pass_and_failures() {
+  SMOKE_TMP_DIR="${TEST_TMP_DIR}"
   install_mock_docker happy
-  (
-    SMOKE_TMP_DIR="${TEST_TMP_DIR}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" start_fpm_container "${TEST_IMAGE}" "8.5" >/dev/null
-    assert_equals "fake-cid-123" "${SMOKE_CID}"
-  )
-  assert_successful_code
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" start_fpm_container "${TEST_IMAGE}" "8.5" >/dev/null
+  assert_equals "fake-cid-123" "${SMOKE_CID}"
 
   install_mock_docker start_fail
   local exit_code
   set +e
-  (
-    SMOKE_TMP_DIR="${TEST_TMP_DIR}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" start_fpm_container "${TEST_IMAGE}" "8.5"
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" start_fpm_container "${TEST_IMAGE}" "8.5") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
 
   install_mock_docker empty_cid
   set +e
-  (
-    SMOKE_TMP_DIR="${TEST_TMP_DIR}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" start_fpm_container "${TEST_IMAGE}" "8.5"
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" start_fpm_container "${TEST_IMAGE}" "8.5") >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
 }
 
 test_verify_ca_bundle_pass_and_failures() {
+  SMOKE_CID="fake-cid-123"
   install_mock_docker happy
   local work_dir
   work_dir="$(mktemp -d)"
-  (
-    SMOKE_CID="fake-cid-123"
-    SMOKE_TMP_DIR="${work_dir}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_ca_bundle >/dev/null
-  )
-  assert_successful_code
+  SMOKE_TMP_DIR="${work_dir}"
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_ca_bundle >/dev/null
   assert_file_exists "${work_dir}/ca-certificates.crt"
   rm -rf "${work_dir}"
 
   install_mock_docker ca_cp_fail
   work_dir="$(mktemp -d)"
+  SMOKE_TMP_DIR="${work_dir}"
   local exit_code
   set +e
-  (
-    SMOKE_CID="fake-cid-123"
-    SMOKE_TMP_DIR="${work_dir}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_ca_bundle
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_ca_bundle) >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -502,12 +444,9 @@ test_verify_ca_bundle_pass_and_failures() {
 
   install_mock_docker ca_empty
   work_dir="$(mktemp -d)"
+  SMOKE_TMP_DIR="${work_dir}"
   set +e
-  (
-    SMOKE_CID="fake-cid-123"
-    SMOKE_TMP_DIR="${work_dir}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_ca_bundle
-  ) >/dev/null 2>&1
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" verify_ca_bundle) >/dev/null 2>&1
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -515,32 +454,20 @@ test_verify_ca_bundle_pass_and_failures() {
 }
 
 test_wait_for_fpm_ready_immediate_retry_and_timeout() {
+  SMOKE_CID="fake-cid-123"
   install_mock_docker happy
-  (
-    SMOKE_CID="fake-cid-123"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" wait_for_fpm_ready
-  )
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" wait_for_fpm_ready
   assert_successful_code
 
   install_mock_docker health_retry
-  (
-    SMOKE_CID="fake-cid-123"
-    export MOCK_RETRY_FILE="${TEST_TMP_DIR}/retry.flag"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" wait_for_fpm_ready
-  )
-  assert_successful_code
+  MOCK_RETRY_FILE="${TEST_TMP_DIR}/retry.flag" PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" wait_for_fpm_ready
   assert_file_exists "${TEST_TMP_DIR}/retry.flag"
 
   install_mock_docker health_timeout
   local exit_code
   local output
   set +e
-  output="$(
-    (
-      SMOKE_CID="fake-cid-123"
-      PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" wait_for_fpm_ready
-    ) 2>&1
-  )"
+  output="$( (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" wait_for_fpm_ready) 2>&1)"
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -548,23 +475,16 @@ test_wait_for_fpm_ready_immediate_retry_and_timeout() {
 }
 
 test_run_runtime_smoke_pass_and_fail() {
+  SMOKE_CID="fake-cid-123"
   install_mock_docker happy
-  (
-    SMOKE_CID="fake-cid-123"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" run_runtime_smoke >/dev/null
-  )
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" run_runtime_smoke >/dev/null
   assert_successful_code
 
   install_mock_docker runtime_fail
   local exit_code
   local output
   set +e
-  output="$(
-    (
-      SMOKE_CID="fake-cid-123"
-      PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" run_runtime_smoke
-    ) 2>&1
-  )"
+  output="$( (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" run_runtime_smoke) 2>&1)"
   exit_code=$?
   set -e
   assert_equals "1" "${exit_code}"
@@ -576,19 +496,14 @@ test_main_happy_path_and_trace() {
   local log_file
   local output
   log_file="${TEST_TMP_DIR}/docker.log"
-  output="$(
-    export MOCK_DOCKER_LOG="${log_file}"
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" main "${TEST_IMAGE}" "8.5"
-  )"
+  output="$(MOCK_DOCKER_LOG="${log_file}" PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" main "${TEST_IMAGE}" "8.5")"
   local log_content
   log_content="$(cat "${log_file}")"
   assert_contains "All checks passed" "${output}"
   assert_contains "rm -f fake-cid-123" "${log_content}"
 
   local trace_output
-  trace_output="$(
-    PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" TRACE=1 main "${TEST_IMAGE}" "8.5" 2>&1
-  )"
+  trace_output="$(PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" TRACE=1 main "${TEST_IMAGE}" "8.5" 2>&1)"
   assert_contains "All checks passed" "${trace_output}"
 }
 

@@ -19,7 +19,7 @@ if (!class_exists('Imagick')) {
         /**
          * @return list<string>
          */
-        public function queryFormats(?string $pattern = '*'): array
+        public static function queryFormats(?string $pattern = '*'): array
         {
             return ['JPEG', 'PNG', 'GIF', 'WEBP', 'AVIF', 'HEIC'];
         }

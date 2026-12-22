@@ -27,15 +27,23 @@ declare(strict_types=1);
         ? $probes['imagick_class_exists']
         : static fn (): bool => \class_exists(\Imagick::class);
 
-    /** @var callable(): \Imagick $imagickFactory */
-    $imagickFactory = isset($probes['imagick_factory']) && \is_callable($probes['imagick_factory'])
-        ? $probes['imagick_factory']
-        : static fn (): \Imagick => new \Imagick();
+    /** @var callable(): list<string> $imagickFormats */
+    $imagickFormats = isset($probes['imagick_formats']) && \is_callable($probes['imagick_formats'])
+        ? $probes['imagick_formats']
+        : static fn (): array => \Imagick::queryFormats();
 
-    /** @var callable(string): \ImagickPixel $imagickPixelFactory */
-    $imagickPixelFactory = isset($probes['imagick_pixel_factory']) && \is_callable($probes['imagick_pixel_factory'])
-        ? $probes['imagick_pixel_factory']
-        : static fn (string $color): \ImagickPixel => new \ImagickPixel($color);
+    /** @var callable(string): string $imagickEncode */
+    $imagickEncode = isset($probes['imagick_encode']) && \is_callable($probes['imagick_encode'])
+        ? $probes['imagick_encode']
+        : static function (string $enc): string {
+            $im = new \Imagick();
+            $im->newImage(16, 16, new \ImagickPixel('#336699'));
+            $im->resizeImage(8, 8, \Imagick::FILTER_LANCZOS, 1);
+            $im->setImageFormat($enc);
+            $blob = $im->getImageBlob();
+            $im->clear();
+            return $blob;
+        };
 
     /** @var callable(): ?array<string, mixed> $gdInfo */
     $gdInfo = isset($probes['gd_info']) && \is_callable($probes['gd_info'])
@@ -110,7 +118,7 @@ declare(strict_types=1);
     }
 
     if ($imagickClassExists()) {
-        $formats = \array_map('strtoupper', $imagickFactory()->queryFormats());
+        $formats = \array_map('strtoupper', $imagickFormats());
         foreach (['JPEG', 'PNG', 'GIF', 'WEBP', 'AVIF', 'HEIC'] as $fmt) {
             if (!\in_array($fmt, $formats, true)) {
                 $errors[] = "Imagick missing format: {$fmt}";
@@ -123,12 +131,7 @@ declare(strict_types=1);
         }
         foreach (['jpeg', 'png', 'webp', 'avif'] as $enc) {
             try {
-                $im = $imagickFactory();
-                $im->newImage(16, 16, $imagickPixelFactory('#336699'));
-                $im->resizeImage(8, 8, \Imagick::FILTER_LANCZOS, 1);
-                $im->setImageFormat($enc);
-                $blob = $im->getImageBlob();
-                $im->clear();
+                $blob = $imagickEncode($enc);
                 if ($blob === '') {
                     $errors[] = "Imagick produced empty {$enc} blob";
                 }
