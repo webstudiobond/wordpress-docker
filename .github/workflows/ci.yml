@@ -82,7 +82,7 @@ jobs:
           shellcheck --enable=all -x .github/scripts/*.sh tests/*_test.sh
           shfmt -d -s -i 2 .github/scripts/*.sh tests/*_test.sh
 
-      - uses: TypedDevs/bashunit@97a6b664a59edcb1ade450c3a6400728f3481115 # 0.53.0
+      - uses: TypedDevs/bashunit@3faa30c82fd78a3fb566e6425dad2f8c5453dff1 # 0.54.0
 
       - name: Run unit tests
         run: bashunit tests/

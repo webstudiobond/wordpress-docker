@@ -100,12 +100,6 @@ jobs:
           tags: |
             ${{ needs.prepare.outputs.image_base }}:${{ needs.prepare.outputs.wp_ver }}-php${{ matrix.php_version }}${{ matrix.push_tag_suffix }}
           provenance: false
-          labels: |
-            org.opencontainers.image.title=WordPress FPM
-            org.opencontainers.image.description=Hardened decoupled WordPress PHP-FPM runtime (PHP ${{ matrix.php_version }})
-            org.opencontainers.image.version=${{ needs.prepare.outputs.wp_ver }}-php${{ matrix.php_version }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.licenses=MIT
 
       - name: Smoke-test FPM image
         env:
@@ -139,12 +133,6 @@ jobs:
           tags: |
             ${{ needs.prepare.outputs.cli_image_base }}:${{ needs.prepare.outputs.wpcli_ver }}-php${{ matrix.php_version }}${{ matrix.push_tag_suffix }}
           provenance: false
-          labels: |
-            org.opencontainers.image.title=WordPress CLI
-            org.opencontainers.image.description=Decoupled WP-CLI tool for hardened WordPress runtime (PHP ${{ matrix.php_version }})
-            org.opencontainers.image.version=${{ needs.prepare.outputs.wpcli_ver }}-php${{ matrix.php_version }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.licenses=MIT
 
   merge:
     name: Merge fat manifests
