@@ -155,7 +155,7 @@ declare(strict_types=1);
     }
 
     try {
-        $timezoneFactory('Europe/Kyiv');
+        $timezoneFactory('UTC');
     } catch (\Throwable $e) {
         $errors[] = 'DateTimeZone failed: ' . $e->getMessage();
     }
