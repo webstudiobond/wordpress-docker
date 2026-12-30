@@ -47,6 +47,7 @@ Production-ready, fully decoupled, and resource-efficient containerized WordPres
 │   ├── smtp_mail.txt                # Optional (go-notifier): SMTP username / sender email
 │   ├── smtp_password.txt            # Optional (go-notifier): SMTP password / app password
 │   ├── wp_super_admins.txt          # Optional (admin-control): HMAC-SHA512 super admin hashes
+│   ├── wordpress/                   # Optional (WordPress): dynamic secrets mounted at /etc/wordpress/secrets (wp_redis_token.txt, wp_rocket_cf_api_key.txt, wp_sb_code.txt, wp_youtube_*.txt)
 │   └── ...                          # Optional (go-notifier): messenger secrets (telegram, etc.)
 ├── config/                          # Service configuration files
 │   ├── php/                         # PHP-FPM configuration
@@ -120,7 +121,7 @@ sudo chmod 0750 /home/${SITE_USER}
 DATA_DIR=data
 WP_CONTENT_DIR=wp-content
 
-sudo mkdir -p /home/${SITE_USER}/{.wp-cli,${DATA_DIR}/${WP_CONTENT_DIR}/uploads,mariadb,mariadb-backup,secrets,tmp,config/{angie/conf.d,mysql,php,valkey}}
+sudo mkdir -p /home/${SITE_USER}/{.wp-cli,${DATA_DIR}/${WP_CONTENT_DIR}/uploads,mariadb,mariadb-backup,secrets/wordpress,tmp,config/{angie/conf.d,mysql,php,valkey}}
 sudo chown -R root:root /home/${SITE_USER}/mariadb-backup
 sudo chmod 0700 /home/${SITE_USER}/mariadb-backup
 sudo chown -R ${SITE_USER}:${SITE_USER} /home/${SITE_USER}/{.wp-cli,${DATA_DIR},mariadb,tmp}
@@ -279,7 +280,7 @@ To provide high-performance, non-blocking delivery without storing plaintext SMT
    Lock secret files with strict ownership and permissions:
    ```bash
    sudo chown -R root:${SITE_USER} /home/${SITE_USER}/secrets
-   sudo chmod 0750 /home/${SITE_USER}/secrets
+   sudo find /home/${SITE_USER}/secrets -type d -exec chmod 0750 {} +
    sudo chmod 0440 /home/${SITE_USER}/secrets/*.txt
    ```
 
@@ -493,7 +494,7 @@ sudo find /home/${SITE_USER}/mariadb-backup -type f -exec chmod 0600 {} +
 sudo chown -R root:${SITE_USER} /home/${SITE_USER}/{config,secrets}
 sudo find /home/${SITE_USER}/config -type d -exec chmod 0750 {} +
 sudo find /home/${SITE_USER}/config -type f -exec chmod 0640 {} +
-sudo chmod 0750 /home/${SITE_USER}/secrets
+sudo find /home/${SITE_USER}/secrets -type d -exec chmod 0750 {} +
 sudo find /home/${SITE_USER}/secrets -type f -exec chmod 0440 {} +
 [ -d /home/${SITE_USER}/snippets ] && sudo chown -R root:${SITE_USER} /home/${SITE_USER}/snippets && sudo find /home/${SITE_USER}/snippets -type d -exec chmod 0750 {} + && sudo find /home/${SITE_USER}/snippets -type f -exec chmod 0640 {} +
 
@@ -877,7 +878,7 @@ REPO="https://raw.githubusercontent.com/webstudiobond/wordpress-docker/main"
 
 # 1. Create system user and directory structure
 sudo useradd -M -d /home/${SITE_USER} -s /usr/sbin/nologin -u ${APP_UID} -U ${SITE_USER}
-sudo mkdir -p /home/${SITE_USER}/{.wp-cli,${DATA_DIR}/${WP_CONTENT_DIR}/{mu-plugins,uploads},mariadb,mariadb-backup,secrets,tmp,config/{angie/conf.d,mysql,php,valkey}}
+sudo mkdir -p /home/${SITE_USER}/{.wp-cli,${DATA_DIR}/${WP_CONTENT_DIR}/{mu-plugins,uploads},mariadb,mariadb-backup,secrets/wordpress,tmp,config/{angie/conf.d,mysql,php,valkey}}
 sudo chown root:${SITE_USER} /home/${SITE_USER}
 sudo chmod 0750 /home/${SITE_USER}
 sudo chown -R root:root /home/${SITE_USER}/mariadb-backup
@@ -908,7 +909,7 @@ sudo nano /home/${SITE_USER}/secrets/smtp_mail.txt
 sudo nano /home/${SITE_USER}/secrets/smtp_password.txt
 
 sudo chown -R root:${SITE_USER} /home/${SITE_USER}/secrets
-sudo chmod 0750 /home/${SITE_USER}/secrets
+sudo find /home/${SITE_USER}/secrets -type d -exec chmod 0750 {} +
 sudo chmod 0440 /home/${SITE_USER}/secrets/*.txt
 ```
 

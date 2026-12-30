@@ -149,7 +149,7 @@ services:
       - ./${DATA_DIR:-data}:/var/www/html:rw
       - ./${DATA_DIR:-data}/${WP_CONTENT_DIR:-wp-content}/uploads:/var/www/html/${WP_CONTENT_DIR:-wp-content}/uploads:rw,noexec,nosuid,nodev
       - ./${DATA_DIR:-data}/${WP_CONTENT_DIR:-wp-content}/mu-plugins/sbs-loader.php:/var/www/html/${WP_CONTENT_DIR:-wp-content}/mu-plugins/sbs-loader.php:ro
-      - ./secrets:/etc/wordpress/secrets:ro
+      - ./secrets/wordpress:/etc/wordpress/secrets:ro
       # - ./snippets:/etc/wordpress/snippets:ro,noexec,nosuid,nodev
       - ./config/php/php-fpm.conf:/etc/php/current/fpm/php-fpm.conf:ro
       - ./config/php/php.ini:/etc/php/current/fpm/conf.d/99-custom.ini:ro
@@ -230,7 +230,7 @@ services:
       - ./${DATA_DIR:-data}:/var/www/html:rw
       - ./${DATA_DIR:-data}/${WP_CONTENT_DIR:-wp-content}/uploads:/var/www/html/${WP_CONTENT_DIR:-wp-content}/uploads:rw,noexec,nosuid,nodev
       - ./${DATA_DIR:-data}/${WP_CONTENT_DIR:-wp-content}/mu-plugins/sbs-loader.php:/var/www/html/${WP_CONTENT_DIR:-wp-content}/mu-plugins/sbs-loader.php:ro
-      - ./secrets:/etc/wordpress/secrets:ro
+      - ./secrets/wordpress:/etc/wordpress/secrets:ro
       - ./config/php/php.ini:/etc/php/current/cli/conf.d/99-custom.ini:ro
       - ./config/php/opcache.ini:/etc/php/current/cli/conf.d/10-opcache.ini:ro
     depends_on:

@@ -81,7 +81,7 @@ docker-lint:
 compose-validate:
 	@trap 'rm -f .env; rm -rf secrets' EXIT; \
 	cp examples/.env.example .env; \
-	mkdir -p secrets; \
+	mkdir -p secrets/wordpress; \
 	for s in db_name db_user db_password db_root_password table_prefix \
 	         auth_key secure_auth_key logged_in_key nonce_key \
 	         auth_salt secure_auth_salt logged_in_salt nonce_salt \
