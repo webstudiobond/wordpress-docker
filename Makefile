@@ -84,10 +84,10 @@ compose-validate:
 	mkdir -p secrets/wordpress; \
 	for s in db_name db_user db_password db_root_password table_prefix \
 	         auth_key secure_auth_key logged_in_key nonce_key \
-	         auth_salt secure_auth_salt logged_in_salt nonce_salt \
-	         smtp_host smtp_port smtp_mail smtp_password; do \
+	         auth_salt secure_auth_salt logged_in_salt nonce_salt; do \
 	    touch "secrets/$${s}.txt"; \
 	done; \
+	touch secrets/notifier_config.json; \
 	docker compose -f docker-compose.yaml config --quiet; \
 	docker compose -f docker-compose.dev.yaml config --quiet
 

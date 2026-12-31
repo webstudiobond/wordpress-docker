@@ -308,13 +308,9 @@ services:
   #   environment:
   #     SITE_USER: "${SITE_USER}"
   #   secrets:
-  #     - smtp_host
-  #     - smtp_port
-  #     - smtp_mail
-  #     - smtp_password
+  #     - notifier_config
   #   volumes:
   #     - sockets_notify:/var/run/sockets/notify
-  #     - ./secrets:/etc/notifier/secrets:ro
   #     - /etc/localtime:/etc/localtime:ro
   #   logging:
   #     driver: json-file
@@ -393,14 +389,8 @@ secrets:
     file: ./secrets/logged_in_salt.txt
   nonce_salt:
     file: ./secrets/nonce_salt.txt
-  # smtp_host:
-  #   file: ./secrets/smtp_host.txt
-  # smtp_port:
-  #   file: ./secrets/smtp_port.txt
-  # smtp_mail:
-  #   file: ./secrets/smtp_mail.txt
-  # smtp_password:
-  #   file: ./secrets/smtp_password.txt
+  # notifier_config:
+  #   file: ./secrets/notifier_config.json
   # wp_super_admins:
   #   file: ./secrets/wp_super_admins.txt
 

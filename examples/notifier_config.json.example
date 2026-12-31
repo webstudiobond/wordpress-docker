@@ -1,0 +1,82 @@
+{
+  "smtp": {
+    "primary": {
+      "host": "smtp.example.com",
+      "port": 587,
+      "mail": "noreply@example.com",
+      "password": "replace-with-primary-smtp-password"
+    },
+    "backup": {
+      "host": "smtp-backup.example.org",
+      "port": 465,
+      "mail": "noreply@example.com",
+      "password": "replace-with-backup-smtp-password"
+    }
+  },
+  "channels": {
+    "ntfy-orders": {
+      "type": "ntfy",
+      "url": "https://ntfy.example.org",
+      "topic": "shop-orders",
+      "token": "tk_example_orders_token"
+    },
+    "ntfy-internal": {
+      "type": "ntfy",
+      "url": "http://ntfy.internal.example:8080",
+      "topic": "internal-alerts",
+      "allow_insecure_http": true
+    },
+    "matrix-marketing": {
+      "type": "matrix",
+      "url": "https://matrix.example.com",
+      "room_id": "!marketingRoom:matrix.example.com",
+      "access_token": "syt_example_matrix_token"
+    },
+    "tg-sales": {
+      "type": "telegram",
+      "bot_token": "100000001:ExampleBotTokenPlaceholder000000001",
+      "chat_id": "-1002003004005"
+    }
+  },
+  "routing": [
+    {
+      "emails": [
+        "sales@example.com",
+        "orders@example.com"
+      ],
+      "rules": [
+        {
+          "subject_match": "(?i)new order|order #[0-9]+",
+          "channels": ["ntfy-orders", "tg-sales"],
+          "attachments": false
+        },
+        {
+          "subject_match": "(?i)contact form|resume",
+          "channels": ["tg-sales"],
+          "attachments": true
+        }
+      ],
+      "default": {
+        "channels": ["ntfy-orders"],
+        "attachments": false
+      }
+    },
+    {
+      "emails": ["marketing@example.com"],
+      "rules": [
+        {
+          "subject_match": "(?i)lead|campaign|contact",
+          "channels": ["matrix-marketing"],
+          "attachments": true
+        }
+      ]
+    },
+    {
+      "emails": ["admin@example.com"],
+      "default": {
+        "channels": ["ntfy-internal"],
+        "attachments": false
+      }
+    }
+  ]
+}
