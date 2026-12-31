@@ -338,7 +338,9 @@ RUN set -eux; \
     done; \
     cp -a /usr/bin/git /out/usr/bin/git; \
     chmod 0555 /out/usr/bin/git; \
+    ln -sf git /out/usr/bin/git-upload-pack; \
     ln -sf /usr/bin/git /out/usr/lib/git-core/git; \
+    ln -sf /usr/bin/git /out/usr/lib/git-core/git-upload-pack; \
     cp -a /usr/lib/git-core/git-remote-http /out/usr/lib/git-core/git-remote-http; \
     chmod 0555 /out/usr/lib/git-core/git-remote-http; \
     ln -sf git-remote-http /out/usr/lib/git-core/git-remote-https; \
@@ -348,6 +350,24 @@ RUN set -eux; \
         /var/lib/apt/lists/* \
         /tmp/* \
         /var/tmp/*
+
+COPY --chmod=0555 <<'EOF' /out/usr/bin/which
+#!/bin/sh
+set -eu
+[ "$#" -gt 0 ] || exit 1
+status=0
+for arg in "$@"; do
+    case "$arg" in
+        -*) continue ;;
+    esac
+    if resolved=$(command -v -- "$arg" 2>/dev/null) && [ -x "$resolved" ]; then
+        printf '%s\n' "$resolved"
+    else
+        status=1
+    fi
+done
+exit "$status"
+EOF
 
 FROM scratch AS cli
 

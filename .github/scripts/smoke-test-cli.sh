@@ -150,9 +150,18 @@ test -s "${SSL_CERT_FILE}"
 test -n "${GIT_SSL_CAINFO:-}"
 test -s "${GIT_SSL_CAINFO}"
 test -e /usr/share/terminfo/x/xterm
+test -x /usr/bin/git-upload-pack
+test -x /usr/lib/git-core/git-upload-pack
 test -x /usr/lib/git-core/git-remote-http
 test -x /usr/lib/git-core/git-remote-https
 /usr/bin/env /bin/sh -c "exit 0"
+/usr/bin/env which mariadb-dump >/dev/null
+/usr/bin/env which mysqldump >/dev/null
+/usr/bin/env which mariadb-check >/dev/null
+/usr/bin/env which mysqlcheck >/dev/null
+! /usr/bin/env which nonexistent_smoke_bin >/dev/null
+git init --bare /tmp/smoke-origin.git >/dev/null 2>&1
+git clone --no-local /tmp/smoke-origin.git /tmp/smoke-clone >/dev/null 2>&1
 less --version >/dev/null
 mariadb --version >/dev/null
 mysql --version >/dev/null
