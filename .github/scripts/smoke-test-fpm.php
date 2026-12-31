@@ -160,9 +160,15 @@ declare(strict_types=1);
         $errors[] = 'DateTimeZone failed: ' . $e->getMessage();
     }
 
-    $disabled = $iniGet('disable_functions');
-    if (!\str_contains($disabled, 'exec')) {
-        $errors[] = 'disable_functions from www.conf not applied';
+    $skipDisableFunctions = isset($probes['skip_disable_functions']) && \is_bool($probes['skip_disable_functions'])
+        ? $probes['skip_disable_functions']
+        : \getenv('SMOKE_SKIP_DISABLE_FUNCTIONS') === '1';
+
+    if (!$skipDisableFunctions) {
+        $disabled = $iniGet('disable_functions');
+        if (!\str_contains($disabled, 'exec')) {
+            $errors[] = 'disable_functions from www.conf not applied';
+        }
     }
 
     if ($errors !== []) {

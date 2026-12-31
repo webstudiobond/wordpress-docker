@@ -83,6 +83,13 @@ RUN set -eux; \
     ln -sf "/usr/sbin/php-fpm${PHP_VERSION}" /usr/local/sbin/php-fpm; \
     ln -sf "/usr/sbin/php-fpm${PHP_VERSION}" /usr/sbin/php-fpm; \
     ln -sfn "/etc/php/${PHP_VERSION}" /etc/php/current; \
+    EXT_DIR=$("/usr/sbin/php-fpm${PHP_VERSION}" -i | awk -F' => ' '/^extension_dir =>/{print $2; exit}'); \
+    test -n "$EXT_DIR"; \
+    test -d "$EXT_DIR"; \
+    rm -f \
+        "${EXT_DIR}/ffi.so" \
+        "/etc/php/${PHP_VERSION}/fpm/conf.d/"*ffi.ini \
+        "/etc/php/${PHP_VERSION}/mods-available/"*ffi.ini; \
     POLICIES=$(find /etc/ImageMagick-* /usr/local/etc/ImageMagick-* -name "policy.xml" 2>/dev/null || true); \
     if [ -n "$POLICIES" ]; then \
         for p in $POLICIES; do \
@@ -92,6 +99,10 @@ RUN set -eux; \
             done; \
         done; \
     fi; \
+    for coder in mvg msl url pdf ps ps2 ps3 xps ept video html label caption txt inline; do \
+        rm -f /usr/lib/*/ImageMagick-*/modules-*/coders/"${coder}.so" \
+              /usr/lib/*/ImageMagick-*/modules-*/coders/"${coder}.la"; \
+    done; \
     find / -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true; \
     sed -i 's|^error_log = .*|error_log = /proc/self/fd/2|' "/etc/php/${PHP_VERSION}/fpm/php-fpm.conf" 2>/dev/null || true; \
     sed -i 's|^pid = .*|pid = /tmp/php-fpm.pid|' "/etc/php/${PHP_VERSION}/fpm/php-fpm.conf" 2>/dev/null || true; \
@@ -104,48 +115,92 @@ RUN set -eux; \
         /usr/share/doc \
         /usr/share/info
 
-FROM php-base AS cli
-
-ARG PHP_VERSION=8.5
-
-HEALTHCHECK NONE
-
-# hadolint ignore=DL3008
-RUN set -eux; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends \
-        "php${PHP_VERSION}-cli" \
-        git \
-        mariadb-client \
-        less; \
-    ln -sf "/usr/bin/php${PHP_VERSION}" /usr/local/bin/php; \
-    mkdir -p /var/run/sockets/mysql /var/run/sockets/valkey /var/run/sockets/php /var/run/sockets/notify /var/www/html /var/www/tmp /run/php; \
-    chmod 1777 /var/www/tmp /run/php; \
-    chmod 0755 /var/run/sockets; \
-    apt-get clean; \
-    rm -rf /var/lib/apt/lists/*
-
-COPY --from=wp-guard-builder --chmod=0555 /bin/wp-guard /usr/local/bin/wp-guard
-COPY --from=wpcli-donor --chmod=0555 /usr/local/bin/wp /usr/local/bin/wp
-
-WORKDIR /var/www/html
-
-ENTRYPOINT ["wp"]
-
-FROM php-base AS fpm-rootfs
+FROM php-base AS rootfs-base
 
 ARG PHP_VERSION=8.5
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
+COPY --chmod=0755 <<'EOF' /usr/local/sbin/finalize-rootfs
+#!/usr/bin/env bash
+set -euo pipefail
+
+copy_lib() {
+    local src="$1"
+    [ -e "$src" ] || [ -L "$src" ] || return 0
+    local norm="$src"
+    case "$norm" in
+        /lib/*) norm="/usr${norm}" ;;
+        /lib64/*) norm="/usr${norm}" ;;
+    esac
+    mkdir -p "/out$(dirname "$norm")"
+    cp -af "$src" "/out${norm}"
+    local real
+    real=$(readlink -f "$src" || true)
+    if [ -n "$real" ] && [ -e "$real" ]; then
+        local norm_real="$real"
+        case "$norm_real" in
+            /lib/*) norm_real="/usr${norm_real}" ;;
+            /lib64/*) norm_real="/usr${norm_real}" ;;
+        esac
+        if [ "$norm_real" != "$norm" ]; then
+            mkdir -p "/out$(dirname "$norm_real")"
+            cp -af "$real" "/out${norm_real}"
+        fi
+    fi
+}
+
+if [ "${1:-}" = "--base" ]; then
+    multiarch="$2"
+    shift 2
+    for nss in "/usr/lib/${multiarch}"/libnss_files.so* \
+               "/usr/lib/${multiarch}"/libnss_dns.so* \
+               "/usr/lib/${multiarch}"/libnss_compat.so* \
+               "/usr/lib/${multiarch}"/libresolv.so* \
+               "/usr/lib/${multiarch}"/libgcc_s.so*; do
+        copy_lib "$nss"
+    done
+    for loader in /lib/ld-linux*.so* /lib64/ld-linux*.so* "/usr/lib/${multiarch}"/ld-linux*.so*; do
+        copy_lib "$loader"
+    done
+fi
+
+if [ "$#" -gt 0 ]; then
+    mapfile -t scan_targets < <(find "$@" -type f \( -name "*.so*" -o -perm /111 \) 2>/dev/null | sort -u)
+    if [ "${#scan_targets[@]}" -gt 0 ]; then
+        (ldd "${scan_targets[@]}" 2>/dev/null || true) \
+            | awk '/=> \//{print $3} /^\t\//{print $1}' \
+            | sort -u \
+            | while IFS= read -r lib; do
+                copy_lib "$lib"
+            done
+    fi
+fi
+
+for link in /out/etc/php/*/*/conf.d/*; do
+    [ -L "$link" ] || continue
+    target=$(readlink "$link")
+    case "$target" in
+        /*) check_path="/out${target}" ;;
+        *) check_path="$(dirname "$link")/${target}" ;;
+    esac
+    if [ ! -e "$check_path" ]; then
+        printf 'Broken PHP conf.d symlink: %s -> %s\n' "$link" "$target" >&2
+        exit 1
+    fi
+done
+
+find /out -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
+ldconfig -r /out
+EOF
+
 RUN set -eux; \
     mkdir -p \
         /out/usr/lib \
-        /out/usr/sbin \
-        /out/usr/local/sbin \
         /out/usr/local/bin \
         /out/usr/share \
         /out/etc/ssl/certs \
+        "/out/etc/php/${PHP_VERSION}" \
         /out/var/run/sockets/mysql \
         /out/var/run/sockets/valkey \
         /out/var/run/sockets/php \
@@ -155,17 +210,12 @@ RUN set -eux; \
         /out/run/php \
         /out/tmp; \
     ln -s usr/lib /out/lib; \
-    ln -s usr/sbin /out/sbin; \
     if [ -d /lib64 ]; then \
         mkdir -p /out/usr/lib64; \
         ln -s usr/lib64 /out/lib64; \
     fi; \
     chmod 0755 /out/var/run/sockets; \
     chmod 1777 /out/tmp /out/run/php /out/var/www/tmp; \
-    cp -a "/usr/sbin/php-fpm${PHP_VERSION}" "/out/usr/sbin/php-fpm${PHP_VERSION}"; \
-    chmod 0555 "/out/usr/sbin/php-fpm${PHP_VERSION}"; \
-    ln -sf "php-fpm${PHP_VERSION}" /out/usr/sbin/php-fpm; \
-    ln -sf "/usr/sbin/php-fpm${PHP_VERSION}" /out/usr/local/sbin/php-fpm; \
     EXT_DIR=$("/usr/sbin/php-fpm${PHP_VERSION}" -i | awk -F' => ' '/^extension_dir =>/{print $2; exit}'); \
     test -n "$EXT_DIR"; \
     test -d "$EXT_DIR"; \
@@ -177,12 +227,8 @@ RUN set -eux; \
         esac; \
         cp -a "$ext" "/out${EXT_DIR}/${base_ext}"; \
     done; \
-    mkdir -p "/out/etc/php/${PHP_VERSION}"; \
-    cp -a "/etc/php/${PHP_VERSION}/fpm" "/out/etc/php/${PHP_VERSION}/fpm"; \
     cp -a "/etc/php/${PHP_VERSION}/mods-available" "/out/etc/php/${PHP_VERSION}/mods-available"; \
     rm -f \
-        "/out/etc/php/${PHP_VERSION}/fpm/conf.d/"*ffi.ini \
-        "/out/etc/php/${PHP_VERSION}/fpm/conf.d/"*readline.ini \
         "/out/etc/php/${PHP_VERSION}/mods-available/"*ffi.ini \
         "/out/etc/php/${PHP_VERSION}/mods-available/"*readline.ini; \
     ln -sfn "/etc/php/${PHP_VERSION}" /out/etc/php/current; \
@@ -197,10 +243,6 @@ RUN set -eux; \
     for im_dir in "/usr/lib/${MULTIARCH}"/ImageMagick-*; do \
         [ -d "$im_dir" ] && cp -a "$im_dir" "/out/usr/lib/${MULTIARCH}/"; \
     done; \
-    for coder in mvg msl url pdf ps ps2 ps3 xps ept video html label caption txt inline; do \
-        rm -f "/out/usr/lib/${MULTIARCH}"/ImageMagick-*/modules-*/coders/"${coder}.so" \
-              "/out/usr/lib/${MULTIARCH}"/ImageMagick-*/modules-*/coders/"${coder}.la"; \
-    done; \
     if [ -d "/usr/lib/${MULTIARCH}/libheif/plugins" ]; then \
         mkdir -p "/out/usr/lib/${MULTIARCH}/libheif"; \
         cp -a "/usr/lib/${MULTIARCH}/libheif/plugins" "/out/usr/lib/${MULTIARCH}/libheif/plugins"; \
@@ -208,52 +250,6 @@ RUN set -eux; \
     if [ -d "/usr/lib/${MULTIARCH}/gconv" ]; then \
         cp -a "/usr/lib/${MULTIARCH}/gconv" "/out/usr/lib/${MULTIARCH}/gconv"; \
     fi; \
-    copy_lib() { \
-        src="$1"; \
-        [ -e "$src" ] || [ -L "$src" ] || return 0; \
-        norm="$src"; \
-        case "$norm" in \
-            /lib/*) norm="/usr${norm}" ;; \
-            /lib64/*) norm="/usr${norm}" ;; \
-        esac; \
-        mkdir -p "/out$(dirname "$norm")"; \
-        cp -a "$src" "/out${norm}"; \
-        real=$(readlink -f "$src" || true); \
-        if [ -n "$real" ] && [ -e "$real" ]; then \
-            norm_real="$real"; \
-            case "$norm_real" in \
-                /lib/*) norm_real="/usr${norm_real}" ;; \
-                /lib64/*) norm_real="/usr${norm_real}" ;; \
-            esac; \
-            if [ "$norm_real" != "$norm" ]; then \
-                mkdir -p "/out$(dirname "$norm_real")"; \
-                cp -a "$real" "/out${norm_real}"; \
-            fi; \
-        fi; \
-    }; \
-    for nss in "/usr/lib/${MULTIARCH}"/libnss_files.so* \
-               "/usr/lib/${MULTIARCH}"/libnss_dns.so* \
-               "/usr/lib/${MULTIARCH}"/libnss_compat.so* \
-               "/usr/lib/${MULTIARCH}"/libresolv.so* \
-               "/usr/lib/${MULTIARCH}"/libgcc_s.so*; do \
-        copy_lib "$nss"; \
-    done; \
-    for loader in /lib/ld-linux*.so* /lib64/ld-linux*.so* "/usr/lib/${MULTIARCH}"/ld-linux*.so*; do \
-        copy_lib "$loader"; \
-    done; \
-    mapfile -t SCAN_TARGETS < <(find "/usr/sbin/php-fpm${PHP_VERSION}" \
-        "/out${EXT_DIR}" \
-        "/out/usr/lib/${MULTIARCH}"/ImageMagick-*/modules-* \
-        "/out/usr/lib/${MULTIARCH}/libheif/plugins" \
-        "/out/usr/lib/${MULTIARCH}/gconv" \
-        "/out/usr/lib/${MULTIARCH}" \
-        -maxdepth 2 -type f \( -name '*.so*' -o -name "php-fpm${PHP_VERSION}" \) 2>/dev/null | sort -u); \
-    ldd "${SCAN_TARGETS[@]}" 2>/dev/null \
-        | awk '/=> \//{print $3} /^\t\//{print $1}' \
-        | sort -u \
-        | while IFS= read -r lib; do \
-            copy_lib "$lib"; \
-        done; \
     cp -a /etc/ld.so.conf /out/etc/ld.so.conf; \
     cp -a /etc/ld.so.conf.d /out/etc/ld.so.conf.d; \
     cp -a /etc/nsswitch.conf /out/etc/nsswitch.conf; \
@@ -273,7 +269,125 @@ RUN set -eux; \
     printf 'root:x:0:0:root:/root:/sbin/nologin\nwww-data:x:33:33:www-data:/var/www:/sbin/nologin\nnobody:x:65534:65534:nobody:/nonexistent:/sbin/nologin\n' > /out/etc/passwd; \
     printf 'root:x:0:\nwww-data:x:33:\nnogroup:x:65534:\n' > /out/etc/group; \
     chmod 0644 /out/etc/passwd /out/etc/group; \
-    ldconfig -r /out
+    /usr/local/sbin/finalize-rootfs --base "$MULTIARCH" "/out${EXT_DIR}" "/out/usr/lib/${MULTIARCH}"
+
+FROM rootfs-base AS cli-rootfs
+
+ARG PHP_VERSION=8.5
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# hadolint ignore=DL3008
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        "php${PHP_VERSION}-cli" \
+        git \
+        mariadb-client \
+        less; \
+    LIBC_PATH=$(find /usr/lib -maxdepth 2 -name libc.so.6 | head -n1); \
+    test -n "$LIBC_PATH"; \
+    MULTIARCH=$(basename "$(dirname "$LIBC_PATH")"); \
+    mkdir -p \
+        /out/usr/bin \
+        /out/usr/lib/git-core \
+        /out/usr/share/git-core/templates \
+        /out/usr/share/terminfo \
+        /out/var/www/.wp-cli; \
+    chmod 0555 /out/usr/share/git-core/templates; \
+    ln -s usr/bin /out/bin; \
+    cp -a "/usr/bin/php${PHP_VERSION}" "/out/usr/bin/php${PHP_VERSION}"; \
+    chmod 0555 "/out/usr/bin/php${PHP_VERSION}"; \
+    ln -sf "php${PHP_VERSION}" /out/usr/bin/php; \
+    ln -sf "/usr/bin/php${PHP_VERSION}" /out/usr/local/bin/php; \
+    cp -a "/etc/php/${PHP_VERSION}/cli" "/out/etc/php/${PHP_VERSION}/cli"; \
+    rm -f \
+        "/out/etc/php/${PHP_VERSION}/cli/conf.d/"*ffi.ini \
+        "/out/etc/php/${PHP_VERSION}/cli/conf.d/"*readline.ini \
+        "/out/etc/php/${PHP_VERSION}/mods-available/"*ffi.ini \
+        "/out/etc/php/${PHP_VERSION}/mods-available/"*readline.ini; \
+    cp -a /usr/bin/dash /out/usr/bin/dash; \
+    chmod 0555 /out/usr/bin/dash; \
+    ln -sf dash /out/usr/bin/sh; \
+    cp -a /usr/bin/env /out/usr/bin/env; \
+    chmod 0555 /out/usr/bin/env; \
+    cp -a /usr/bin/less /out/usr/bin/less; \
+    chmod 0555 /out/usr/bin/less; \
+    for ti in d/dumb l/linux s/screen s/screen-256color t/tmux t/tmux-256color v/vt100 v/vt220 x/xterm x/xterm-256color; do \
+        if [ -e "/usr/share/terminfo/${ti}" ]; then \
+            install -D -m 0444 "/usr/share/terminfo/${ti}" "/out/usr/share/terminfo/${ti}"; \
+        elif [ -e "/lib/terminfo/${ti}" ]; then \
+            install -D -m 0444 "/lib/terminfo/${ti}" "/out/usr/share/terminfo/${ti}"; \
+        fi; \
+    done; \
+    test -e /out/usr/share/terminfo/x/xterm; \
+    ln -sfn ../share/terminfo /out/usr/lib/terminfo; \
+    for db_bin in mariadb mariadb-dump mariadb-check; do \
+        cp -a "/usr/bin/${db_bin}" "/out/usr/bin/${db_bin}"; \
+        chmod 0555 "/out/usr/bin/${db_bin}"; \
+    done; \
+    ln -sf mariadb /out/usr/bin/mysql; \
+    ln -sf mariadb-dump /out/usr/bin/mysqldump; \
+    ln -sf mariadb-check /out/usr/bin/mysqlcheck; \
+    for plugin_dir in /usr/lib/mariadb*/plugin "/usr/lib/${MULTIARCH}"/mariadb*/plugin "/usr/lib/${MULTIARCH}"/libmariadb*/plugin; do \
+        if [ -d "$plugin_dir" ]; then \
+            rel_parent=$(dirname "$plugin_dir"); \
+            mkdir -p "/out${rel_parent}"; \
+            cp -a "$plugin_dir" "/out${plugin_dir}"; \
+        fi; \
+    done; \
+    cp -a /usr/bin/git /out/usr/bin/git; \
+    chmod 0555 /out/usr/bin/git; \
+    ln -sf /usr/bin/git /out/usr/lib/git-core/git; \
+    cp -a /usr/lib/git-core/git-remote-http /out/usr/lib/git-core/git-remote-http; \
+    chmod 0555 /out/usr/lib/git-core/git-remote-http; \
+    ln -sf git-remote-http /out/usr/lib/git-core/git-remote-https; \
+    /usr/local/sbin/finalize-rootfs /out/usr/bin /out/usr/lib/git-core "/out/usr/lib/${MULTIARCH}"; \
+    apt-get clean; \
+    rm -rf \
+        /var/lib/apt/lists/* \
+        /tmp/* \
+        /var/tmp/*
+
+FROM scratch AS cli
+
+HEALTHCHECK NONE
+
+ENV LC_ALL=C.UTF-8 \
+    LANG=C.UTF-8 \
+    PATH=/usr/local/bin:/usr/bin:/bin \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt \
+    LESSSECURE=1
+
+COPY --from=cli-rootfs /out/ /
+COPY --from=wp-guard-builder --chmod=0555 /bin/wp-guard /usr/local/bin/wp-guard
+COPY --from=wpcli-donor --chmod=0555 /usr/local/bin/wp /usr/local/bin/wp
+
+WORKDIR /var/www/html
+
+ENTRYPOINT ["wp"]
+
+FROM rootfs-base AS fpm-rootfs
+
+ARG PHP_VERSION=8.5
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+RUN set -eux; \
+    mkdir -p \
+        /out/usr/sbin \
+        /out/usr/local/sbin; \
+    ln -s usr/sbin /out/sbin; \
+    cp -a "/usr/sbin/php-fpm${PHP_VERSION}" "/out/usr/sbin/php-fpm${PHP_VERSION}"; \
+    chmod 0555 "/usr/sbin/php-fpm${PHP_VERSION}"; \
+    ln -sf "php-fpm${PHP_VERSION}" /out/usr/sbin/php-fpm; \
+    ln -sf "/usr/sbin/php-fpm${PHP_VERSION}" /out/usr/local/sbin/php-fpm; \
+    cp -a "/etc/php/${PHP_VERSION}/fpm" "/out/etc/php/${PHP_VERSION}/fpm"; \
+    rm -f \
+        "/out/etc/php/${PHP_VERSION}/fpm/conf.d/"*ffi.ini \
+        "/out/etc/php/${PHP_VERSION}/fpm/conf.d/"*readline.ini; \
+    /usr/local/sbin/finalize-rootfs "/out/usr/sbin/php-fpm${PHP_VERSION}"
 
 FROM scratch AS fpm
 

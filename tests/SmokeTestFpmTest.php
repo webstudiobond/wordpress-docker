@@ -220,6 +220,17 @@ final class SmokeTestFpmTest extends TestCase
         $this->assertStringContainsString('disable_functions from www.conf not applied', $this->capturedBody);
     }
 
+    public function testSkipsDisableFunctionsCheckWhenRequested(): void
+    {
+        $this->runScript([
+            'skip_disable_functions' => true,
+            'ini_get' => static fn (string $key): string => '',
+        ]);
+
+        $this->assertSame(200, $this->capturedStatus);
+        $this->assertSame("SMOKE_OK\n", $this->capturedBody);
+    }
+
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
     public function testDefaultProductionProbesErrorResponse(): void

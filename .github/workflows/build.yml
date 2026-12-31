@@ -121,18 +121,39 @@ jobs:
           TAG="${IMAGE_BASE}:${WP_VER}-php${PHP_VER}${ARCH_SUFFIX}"
           docker push "${TAG}"
 
-      - name: Build and push CLI platform image
+      - name: Build CLI platform image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: cli
-          push: true
+          load: true
+          push: false
           platforms: ${{ matrix.platform }}
           build-args: |
             PHP_VERSION=${{ matrix.php_version }}
           tags: |
             ${{ needs.prepare.outputs.cli_image_base }}:${{ needs.prepare.outputs.wpcli_ver }}-php${{ matrix.php_version }}${{ matrix.push_tag_suffix }}
           provenance: false
+
+      - name: Smoke-test CLI image
+        env:
+          CLI_IMAGE_BASE: ${{ needs.prepare.outputs.cli_image_base }}
+          WPCLI_VER: ${{ needs.prepare.outputs.wpcli_ver }}
+          PHP_VER: ${{ matrix.php_version }}
+          ARCH_SUFFIX: ${{ matrix.push_tag_suffix }}
+        run: |
+          TAG="${CLI_IMAGE_BASE}:${WPCLI_VER}-php${PHP_VER}${ARCH_SUFFIX}"
+          .github/scripts/smoke-test-cli.sh "${TAG}" "${PHP_VER}"
+
+      - name: Push CLI platform image
+        env:
+          CLI_IMAGE_BASE: ${{ needs.prepare.outputs.cli_image_base }}
+          WPCLI_VER: ${{ needs.prepare.outputs.wpcli_ver }}
+          PHP_VER: ${{ matrix.php_version }}
+          ARCH_SUFFIX: ${{ matrix.push_tag_suffix }}
+        run: |
+          TAG="${CLI_IMAGE_BASE}:${WPCLI_VER}-php${PHP_VER}${ARCH_SUFFIX}"
+          docker push "${TAG}"
 
   merge:
     name: Merge fat manifests
