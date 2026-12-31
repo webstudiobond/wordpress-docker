@@ -88,7 +88,7 @@ RUN set -eux; \
     test -d "$EXT_DIR"; \
     rm -f \
         "${EXT_DIR}/ffi.so" \
-        "/etc/php/${PHP_VERSION}/fpm/conf.d/"*ffi.ini \
+        "/etc/php/${PHP_VERSION}/"*/conf.d/*ffi.ini \
         "/etc/php/${PHP_VERSION}/mods-available/"*ffi.ini; \
     POLICIES=$(find /etc/ImageMagick-* /usr/local/etc/ImageMagick-* -name "policy.xml" 2>/dev/null || true); \
     if [ -n "$POLICIES" ]; then \
@@ -177,7 +177,7 @@ if [ "$#" -gt 0 ]; then
     fi
 fi
 
-for link in /out/etc/php/*/*/conf.d/*; do
+for link in /out/etc/php/[0-9]*/*/conf.d/*; do
     [ -L "$link" ] || continue
     target=$(readlink "$link")
     case "$target" in
@@ -231,7 +231,7 @@ RUN set -eux; \
     rm -f \
         "/out/etc/php/${PHP_VERSION}/mods-available/"*ffi.ini \
         "/out/etc/php/${PHP_VERSION}/mods-available/"*readline.ini; \
-    ln -sfn "/etc/php/${PHP_VERSION}" /out/etc/php/current; \
+    ln -sfn "${PHP_VERSION}" /out/etc/php/current; \
     LIBC_PATH=$(find /usr/lib -maxdepth 2 -name libc.so.6 | head -n1); \
     test -n "$LIBC_PATH"; \
     MULTIARCH=$(basename "$(dirname "$LIBC_PATH")"); \
