@@ -203,16 +203,16 @@ func TestCopyFileAndDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to stat copied file: %v", err)
 	}
-	if fileStat.Mode().Perm() != 0o640 {
-		t.Fatalf("expected file permission 0640, got %v", fileStat.Mode().Perm())
+	if fileStat.Mode().Perm() != 0o600 {
+		t.Fatalf("expected file permission 0600, got %v", fileStat.Mode().Perm())
 	}
 
 	dirStat, err := os.Lstat(filepath.Join(targetSub, "sub"))
 	if err != nil {
 		t.Fatalf("failed to stat copied sub dir: %v", err)
 	}
-	if dirStat.Mode().Perm() != 0o750 {
-		t.Fatalf("expected dir permission 0750, got %v", dirStat.Mode().Perm())
+	if dirStat.Mode().Perm() != 0o700 {
+		t.Fatalf("expected dir permission 0700, got %v", dirStat.Mode().Perm())
 	}
 
 	copiedLink := filepath.Join(targetSub, "link_to_a")

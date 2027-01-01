@@ -109,8 +109,8 @@ if (defined('WP_CLI') && WP_CLI) {
 }
 
 define('FS_METHOD', 'direct');
-define('FS_CHMOD_DIR', octdec(getenv_docker('WORDPRESS_FS_CHMOD_DIR', '0750')));
-define('FS_CHMOD_FILE', octdec(getenv_docker('WORDPRESS_FS_CHMOD_FILE', '0640')));
+define('FS_CHMOD_DIR', octdec(getenv_docker('WORDPRESS_FS_CHMOD_DIR', '0700')));
+define('FS_CHMOD_FILE', octdec(getenv_docker('WORDPRESS_FS_CHMOD_FILE', '0600')));
 
 $content_dir = getenv_docker('WORDPRESS_CONTENT_DIR', 'wp-content');
 if ($content_dir !== 'wp-content') {

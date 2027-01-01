@@ -145,7 +145,7 @@ func CopyFile(src, dst string, perm os.FileMode) (retErr error) {
 		}
 	}()
 
-	if mkErr := os.MkdirAll(filepath.Dir(cleanedDst), 0o750); mkErr != nil {
+	if mkErr := os.MkdirAll(filepath.Dir(cleanedDst), 0o700); mkErr != nil {
 		return fmt.Errorf("failed to create directory for %s: %w", cleanedDst, mkErr)
 	}
 
@@ -190,10 +190,10 @@ func CopyDirRecursive(ctx context.Context, src, dst string) error {
 	}
 
 	if !srcInfo.IsDir() {
-		return CopyFile(cleanedSrc, cleanedDst, 0o640)
+		return CopyFile(cleanedSrc, cleanedDst, 0o600)
 	}
 
-	if mkErr := os.MkdirAll(cleanedDst, 0o750); mkErr != nil {
+	if mkErr := os.MkdirAll(cleanedDst, 0o700); mkErr != nil {
 		return fmt.Errorf("failed to create target directory %s: %w", cleanedDst, mkErr)
 	}
 
@@ -308,7 +308,7 @@ func copyItemIfNotExists(ctx context.Context, src, dst string, isDir bool) error
 		if isDir {
 			return CopyDirRecursive(ctx, src, dst)
 		}
-		return CopyFile(src, dst, 0o640)
+		return CopyFile(src, dst, 0o600)
 	}
 	return nil
 }
@@ -391,7 +391,7 @@ func SyncRootFiles(ctx context.Context, sourceDir, targetDir string) error {
 
 		srcPath := filepath.Join(cleanedSrc, name)
 		dstPath := filepath.Join(cleanedDst, name)
-		if err := CopyFile(srcPath, dstPath, 0o640); err != nil {
+		if err := CopyFile(srcPath, dstPath, 0o600); err != nil {
 			return err
 		}
 	}
