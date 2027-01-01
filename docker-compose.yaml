@@ -62,6 +62,7 @@ services:
       - no-new-privileges:true
     mem_limit: 96m
     cpus: 0.5
+    pids_limit: 30
     command: ["valkey-server", "/etc/valkey/valkey.conf"]
     healthcheck:
       test: ["CMD", "valkey-cli", "-s", "/var/run/sockets/valkey/valkey.sock", "ping"]
@@ -85,7 +86,17 @@ services:
     image: ghcr.io/webstudiobond/wordpress:${WP_VERSION:-latest}
     container_name: "${SITE_USER}_init"
     restart: "no"
+    network_mode: "none"
     user: "${APP_UID}:${APP_GID}"
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add: []
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 1.0
+    pids_limit: 30
     entrypoint: ["wp-guard", "sync"]
     environment:
       WP_CONTENT_DIR: ${WP_CONTENT_DIR:-wp-content}
@@ -161,6 +172,8 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+    networks:
+      - egress
     depends_on:
       init:
         condition: service_completed_successfully
@@ -234,6 +247,8 @@ services:
       - ./secrets/wordpress:/etc/wordpress/secrets:ro
       - ./config/php/php.ini:/etc/php/current/cli/conf.d/99-custom.ini:ro
       - ./config/php/opcache.ini:/etc/php/current/cli/conf.d/10-opcache.ini:ro
+    networks:
+      - egress
     depends_on:
       mariadb:
         condition: service_healthy
@@ -261,12 +276,15 @@ services:
       - no-new-privileges:true
     mem_limit: 32m
     cpus: 0.2
-    command: ["TCP4-LISTEN:3306,fork,reuseaddr", "UNIX-CONNECT:/var/run/sockets/mysql/mysql.sock"]
+    pids_limit: 20
+    command: ["TCP4-LISTEN:3306,fork,reuseaddr,max-children=10", "UNIX-CONNECT:/var/run/sockets/mysql/mysql.sock"]
     ports:
       - "127.0.0.1:${DB_BRIDGE_PORT:-3307}:3306"
     volumes:
       - sockets_mysql:/var/run/sockets/mysql
       - /etc/localtime:/etc/localtime:ro
+    networks:
+      - egress
     depends_on:
       mariadb:
         condition: service_healthy
@@ -307,6 +325,8 @@ services:
     volumes:
       - sockets_notify:/var/run/sockets/notify
       - /etc/localtime:/etc/localtime:ro
+    networks:
+      - egress
     logging:
       driver: json-file
       options:
@@ -326,6 +346,8 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 64m
+    cpus: 0.5
+    pids_limit: 30
     expose:
       - "80"
     healthcheck:
@@ -416,5 +438,11 @@ volumes:
       o: "size=4m,mode=0700,uid=${APP_UID},gid=${APP_GID},noexec,nosuid,nodev"
 
 networks:
+  egress:
+    name: "${SITE_USER}_egress"
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+      com.docker.network.bridge.name: "wp-${SITE_USER}"
   frontend_gateway:
     external: true
