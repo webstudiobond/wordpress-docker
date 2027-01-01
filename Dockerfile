@@ -25,9 +25,16 @@ RUN set -eux; \
     cp -a /mu-plugins-src/sbs-platform/. /usr/local/share/wordpress/mu-plugins/; \
     cp /mu-plugins-src/sbs-loader.php /usr/local/share/wordpress/sbs-loader.php; \
     cp /prepend-src/sbs-prepend.php /usr/local/share/wordpress/prepend/sbs-prepend.php; \
+    mkdir -p /usr/local/share/wordpress-cli/mu-plugins; \
+    cp /mu-plugins-src/sbs-platform/wp-notify.php /usr/local/share/wordpress-cli/mu-plugins/; \
+    cp -a /mu-plugins-src/sbs-platform/wp-transliterator.php /mu-plugins-src/sbs-platform/wp-transliterator /usr/local/share/wordpress-cli/mu-plugins/; \
+    cp -a /mu-plugins-src/sbs-platform/wp-translation-updates-disabler.php /mu-plugins-src/sbs-platform/wp-translation-updates-disabler /usr/local/share/wordpress-cli/mu-plugins/; \
+    cp -a /mu-plugins-src/sbs-platform/wp-acf-editor-control.php /mu-plugins-src/sbs-platform/wp-acf-editor-control /usr/local/share/wordpress-cli/mu-plugins/; \
     /bin/wp-guard-host manifest generate; \
     find /usr/local/share/wordpress -type d -exec chmod 0555 {} +; \
     find /usr/local/share/wordpress -type f -exec chmod 0444 {} +; \
+    find /usr/local/share/wordpress-cli -type d -exec chmod 0555 {} +; \
+    find /usr/local/share/wordpress-cli -type f -exec chmod 0444 {} +; \
     find /usr/src/wordpress -type d -exec chmod 0555 {} +; \
     find /usr/src/wordpress -type f -exec chmod 0444 {} +; \
     CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build \
@@ -293,8 +300,9 @@ RUN set -eux; \
         /out/usr/lib/git-core \
         /out/usr/share/git-core/templates \
         /out/usr/share/terminfo \
+        "/out/etc/php/${PHP_VERSION}/cli-cron" \
         /out/var/www/.wp-cli; \
-    chmod 0555 /out/usr/share/git-core/templates; \
+    chmod 0555 /out/usr/share/git-core/templates "/out/etc/php/${PHP_VERSION}/cli-cron"; \
     ln -s usr/bin /out/bin; \
     cp -a "/usr/bin/php${PHP_VERSION}" "/out/usr/bin/php${PHP_VERSION}"; \
     chmod 0555 "/out/usr/bin/php${PHP_VERSION}"; \
@@ -369,6 +377,9 @@ done
 exit "$status"
 EOF
 
+COPY --chmod=0444 cli/99-sbs-cli.ini "/out/etc/php/${PHP_VERSION}/cli/conf.d/99-sbs-cli.ini"
+COPY --chmod=0444 cli/99-sbs-cron.ini "/out/etc/php/${PHP_VERSION}/cli-cron/99-sbs-cron.ini"
+
 FROM scratch AS cli
 
 HEALTHCHECK NONE
@@ -378,13 +389,16 @@ ENV LC_ALL=C.UTF-8 \
     PATH=/usr/local/bin:/usr/bin:/bin \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt \
-    LESSSECURE=1
+    LESSSECURE=1 \
+    WP_CLI_CONFIG_PATH=/usr/local/share/wordpress/wp-cli.config.yml
 
 COPY --from=cli-rootfs /out/ /
 COPY --from=wp-guard-builder --chmod=0555 /bin/wp-guard /usr/local/bin/wp-guard
+COPY --from=wp-guard-builder /usr/local/share/wordpress-cli /usr/local/share/wordpress
+COPY --chmod=0444 cli/wp-cli.config.yml /usr/local/share/wordpress/wp-cli.config.yml
 COPY --from=wpcli-donor --chmod=0555 /usr/local/bin/wp /usr/local/bin/wp
 
-WORKDIR /var/www/html
+WORKDIR /usr/local/share/wordpress
 
 ENTRYPOINT ["wp"]
 

@@ -597,7 +597,7 @@ wp_mysite core version
 wp_mysite plugin list
 ```
 
-> NOTE: Functions and aliases defined in `~/.bashrc` are only loaded in interactive login shells. System cron jobs and non-interactive scripts execute via `/bin/sh` without loading `~/.bashrc`, and must always use the full `docker compose -f ...` command.
+> NOTE: Functions and aliases defined in `~/.bashrc` are only loaded in interactive login shells. System cron jobs and non-interactive scripts do not source `~/.bashrc`, and must always use the full `docker compose -f ...` command.
 
 ### Common Administrative Tasks
 
@@ -703,16 +703,9 @@ zstd -dc /home/${SITE_USER}/mariadb-backup/db_backup_YYYY-MM-DD_HH-MM-SS.sql.zst
 
 ### CLI Host & URL Context
 
-If your site or plugins rely on `HTTP_HOST` for dynamic URLs, configure the URL context using either:
+The `wp-cli` image enforces an immutable built-in configuration (`WP_CLI_CONFIG_PATH=/usr/local/share/wordpress/wp-cli.config.yml`) with `path: /var/www/html` and ignores any project-level `wp-cli.yml` files inside the web root.
 
-1. **`wp-cli.yml` (recommended):**
-   ```bash
-   sudo -u ${SITE_USER} nano /home/${SITE_USER}/${DATA_DIR}/wp-cli.yml
-   ```
-   ```yaml
-   url: https://wordpress.example
-   ```
-2. **`WORDPRESS_CLI_HOST`:** Set `WORDPRESS_CLI_HOST=wordpress.example` in `wordpress.env`.
+If your site or plugins rely on `HTTP_HOST` for dynamic URLs, set `WORDPRESS_CLI_HOST=wordpress.example` in `wordpress.env`.
 
 </details>
 
@@ -770,24 +763,14 @@ WORDPRESS_DISABLE_CRON=true
 
 ### 2. Configure Dedicated System Cron
 
-Configuration examples ([full example](examples/etc/cron.d/wordpress-mysite.example)):
+Use the template at [examples/etc/cron.d/wordpress-mysite.example](examples/etc/cron.d/wordpress-mysite.example). It uses `SHELL=/bin/bash`, per-job `flock -n` locks, `timeout -k 10s`, and `--skip-packages`, and defines three jobs:
 
-**WordPress scheduled events (every 10 minutes):**
-```cron
-*/10 * * * * root docker compose -f /home/mysite/docker-compose.yaml run --rm wp-cli cron event run --due-now >/dev/null 2>&1
-```
+* **WordPress cron:** every 10 minutes (`cron event run --due-now`) under the restricted `cli-cron` PHP profile (`PHP_INI_SCAN_DIR=:/etc/php/current/cli-cron`, `HOME=/tmp`, `WP_CLI_CACHE_DIR=/tmp/wp-cli-cache`).
+* **Action Scheduler:** every 5 minutes (`action-scheduler run --batches=5`) under the same `cli-cron` PHP profile.
+* **Database backup:** every 6 hours (`db export --single-transaction --quick` piped to `zstd -q` with `pipefail`), created with `0600` permissions via `umask 077`, 7-day retention, and removal of partial files on failure.
 
-**Action Scheduler queue runner (every 5 minutes, recommended for WooCommerce & background task queues):**
-```cron
-*/5 * * * * root docker compose -f /home/mysite/docker-compose.yaml run --rm wp-cli action-scheduler run --batches=5 >/dev/null 2>&1
-```
-
-**Automated database backup (every 6 hours, keeps backups for 7 days):**
-```cron
-0 */6 * * * root docker compose -f /home/mysite/docker-compose.yaml run --rm wp-cli db export --single-transaction --quick - | zstd -q > /home/mysite/mariadb-backup/db_backup_$(date +\%Y-\%m-\%d_\%H-\%M-\%S).sql.zst && find /home/mysite/mariadb-backup -type f -name "*.sql.zst" -mtime +7 -delete
-```
 > NOTE:
-> The automated backup job requires `zstd` installed on the host (`sudo apt update && sudo apt install -y zstd`).
+> The backup job requires `zstd` on the host (`sudo apt update && sudo apt install -y zstd`).
 
 #### Pre-configured Cron File
 
@@ -819,7 +802,7 @@ sudo chmod 0644 /etc/cron.d/wordpress-${SITE_USER}
 > NOTE:
 > * **Tenant Isolation:** Placing cron schedules in `/etc/cron.d/wordpress-${SITE_USER}` keeps each site's automation isolated.
 > * **Security & Permissions:** The host executes `docker compose` as `root` (to access the Docker daemon socket), while the WP-CLI container process inside strictly runs unprivileged under `${APP_UID}:${APP_GID}` (`${SITE_USER}`).
-> * **Non-Interactive Shell:** Cron executes via `/bin/sh` without sourcing user shell configurations like `~/.bashrc`. Therefore, full `docker compose -f ...` commands must be used instead of shell aliases (`wp_mysite`).
+> * **Non-Interactive Shell:** Cron runs in a non-interactive shell without sourcing user shell configurations like `~/.bashrc`. Therefore, full `docker compose -f ...` commands must be used instead of shell aliases (`wp_mysite`).
 > * **Cron File Naming:** Files in `/etc/cron.d/` must contain only alphanumeric characters, underscores, and hyphens (no periods or extensions).
 
 </details>

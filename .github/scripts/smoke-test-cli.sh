@@ -15,6 +15,18 @@ init_hardened_docker_args() {
   SMOKE_DOCKER_ARGS+=(--tmpfs "/var/www/tmp:mode=1777,noexec,nosuid,nodev,size=16m")
 }
 
+append_php_config_mounts() {
+  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_REPO_ROOT}/config/php/php.ini:/etc/php/current/cli/conf.d/99-custom.ini:ro")
+  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_REPO_ROOT}/config/php/opcache.ini:/etc/php/current/cli/conf.d/10-opcache.ini:ro")
+}
+
+append_cron_profile_env() {
+  SMOKE_DOCKER_ARGS+=(-e "PHP_INI_SCAN_DIR=:/etc/php/current/cli-cron")
+  SMOKE_DOCKER_ARGS+=(-e "HOME=/tmp")
+  SMOKE_DOCKER_ARGS+=(-e "WP_CLI_CACHE_DIR=/tmp/wp-cli-cache")
+  SMOKE_DOCKER_ARGS+=(-e "WP_CLI_PACKAGES_DIR=/var/www/.wp-cli/packages")
+}
+
 die() {
   local message
   message="${1:-Unexpected failure}"
@@ -118,6 +130,13 @@ prepare_smoke_php() {
   chmod 0444 "${target_file}" || die "Failed to set permissions on ${target_file}"
 }
 
+prepare_hostile_wp_cli_yml() {
+  local target_file
+  target_file="${SMOKE_TMP_DIR}/hostile-wp-cli.yml"
+  printf 'disabled_commands:\n  - info\n' >"${target_file}" || die "Failed to create hostile wp-cli.yml"
+  chmod 0444 "${target_file}" || die "Failed to set permissions on ${target_file}"
+}
+
 verify_forbidden_binaries() {
   local image_tag
   local forbidden
@@ -145,6 +164,15 @@ verify_required_binaries_and_env() {
   IFS= read -r -d '' probe_script <<'EOF' || true
 set -eu
 test "${LESSSECURE:-}" = "1"
+test "${WP_CLI_CONFIG_PATH:-}" = "/usr/local/share/wordpress/wp-cli.config.yml"
+test -r /usr/local/share/wordpress/wp-cli.config.yml
+test "$(pwd)" = "/usr/local/share/wordpress"
+for mu in wp-notify.php wp-transliterator.php wp-translation-updates-disabler.php wp-acf-editor-control.php; do
+  test -r "/usr/local/share/wordpress/mu-plugins/${mu}"
+done
+for mu in wp-admin-control.php wp-snippets.php wp-telemetry-blocker.php wp-reading-time.php wp-youtube.php wp-post-duplicator.php wp-core-cleanup.php wp-performance.php; do
+  test ! -e "/usr/local/share/wordpress/mu-plugins/${mu}"
+done
 test -n "${SSL_CERT_FILE:-}"
 test -s "${SSL_CERT_FILE}"
 test -n "${GIT_SSL_CAINFO:-}"
@@ -184,15 +212,36 @@ verify_wp_cli_info() {
   image_tag="${1}"
   printf '[smoke-cli] Verifying wp --info in %s\n' "${image_tag}"
   init_hardened_docker_args 16m
-  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_REPO_ROOT}/config/php/php.ini:/etc/php/current/cli/conf.d/99-custom.ini:ro")
-  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_REPO_ROOT}/config/php/opcache.ini:/etc/php/current/cli/conf.d/10-opcache.ini:ro")
+  append_php_config_mounts
+  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_TMP_DIR}/hostile-wp-cli.yml:/var/www/html/wp-cli.yml:ro")
   SMOKE_DOCKER_ARGS+=("${image_tag}" --info)
-  output="$(docker "${SMOKE_DOCKER_ARGS[@]}")" || die "wp --info failed for ${image_tag}"
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || die "wp --info failed for ${image_tag}"
   case "${output}" in
   *"PHP binary:"*)
     ;;
   *)
     die "wp --info output missing PHP binary line for ${image_tag}"
+    ;;
+  esac
+  case "${output}" in
+  *"/usr/local/share/wordpress/wp-cli.config.yml"*)
+    ;;
+  *)
+    die "wp --info output missing immutable WP_CLI_CONFIG_PATH for ${image_tag}"
+    ;;
+  esac
+  case "${output}" in
+  *"/var/www/html/wp-cli.yml"*)
+    die "wp --info unexpectedly loaded project wp-cli.yml in ${image_tag}"
+    ;;
+  *)
+    ;;
+  esac
+  case "${output}" in
+  *"Warning:"* | *"open_basedir"*)
+    die "wp --info emitted unexpected PHP warning in ${image_tag}"
+    ;;
+  *)
     ;;
   esac
 }
@@ -206,9 +255,7 @@ verify_php_runtime() {
   printf '[smoke-cli] Executing PHP CLI runtime checks for %s\n' "${image_tag}"
   init_hardened_docker_args 32m
   SMOKE_DOCKER_ARGS+=(-e "EXPECTED_PHP_VERSION=${expected_php_version}")
-  SMOKE_DOCKER_ARGS+=(-e "SMOKE_SKIP_DISABLE_FUNCTIONS=1")
-  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_REPO_ROOT}/config/php/php.ini:/etc/php/current/cli/conf.d/99-custom.ini:ro")
-  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_REPO_ROOT}/config/php/opcache.ini:/etc/php/current/cli/conf.d/10-opcache.ini:ro")
+  append_php_config_mounts
   SMOKE_DOCKER_ARGS+=(-v "${SMOKE_TMP_DIR}/smoke.php:/var/www/html/smoke.php:ro")
   SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" /var/www/html/smoke.php)
   output="$(docker "${SMOKE_DOCKER_ARGS[@]}")" || die "PHP CLI runtime checks failed for ${image_tag}"
@@ -217,6 +264,95 @@ verify_php_runtime() {
     ;;
   *)
     die "PHP CLI runtime checks did not return SMOKE_OK for ${image_tag}"
+    ;;
+  esac
+}
+
+verify_php_profiles() {
+  local image_tag
+  local expected_php_version
+  local base_probe
+  local cron_probe
+  local output
+  image_tag="${1}"
+  expected_php_version="${2}"
+  printf '[smoke-cli] Verifying base CLI and cron PHP profiles for %s\n' "${image_tag}"
+
+  IFS= read -r -d '' base_probe <<'EOF' || true
+$df = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+$ob = array_map('trim', explode(':', (string) ini_get('open_basedir')));
+foreach (['exec', 'system', 'popen', 'pcntl_exec', 'symlink', 'mail'] as $fn) {
+    if (!in_array($fn, $df, true)) { fwrite(STDERR, "base missing disable: $fn\n"); exit(1); }
+}
+foreach (['proc_open', 'passthru', 'shell_exec', 'putenv'] as $fn) {
+    if (in_array($fn, $df, true)) { fwrite(STDERR, "base unexpectedly disables: $fn\n"); exit(1); }
+}
+foreach (['/var/www/.wp-cli', '/usr/bin', '/dev/null'] as $p) {
+    if (!in_array($p, $ob, true)) { fwrite(STDERR, "base missing open_basedir: $p\n"); exit(1); }
+}
+if (in_array('/etc/wordpress/snippets', $ob, true)) { fwrite(STDERR, "base exposes snippets\n"); exit(1); }
+EOF
+
+  init_hardened_docker_args 16m
+  append_php_config_mounts
+  SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" -r "${base_probe}")
+  docker "${SMOKE_DOCKER_ARGS[@]}" || die "Base CLI PHP profile check failed for ${image_tag}"
+
+  init_hardened_docker_args 32m
+  SMOKE_DOCKER_ARGS+=(-e "EXPECTED_PHP_VERSION=${expected_php_version}")
+  append_cron_profile_env
+  append_php_config_mounts
+  SMOKE_DOCKER_ARGS+=(-v "${SMOKE_TMP_DIR}/smoke.php:/var/www/html/smoke.php:ro")
+  SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" /var/www/html/smoke.php)
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}")" || die "Cron PHP profile runtime checks failed for ${image_tag}"
+  case "${output}" in
+  *"SMOKE_OK"*)
+    ;;
+  *)
+    die "Cron PHP profile runtime checks did not return SMOKE_OK for ${image_tag}"
+    ;;
+  esac
+
+  IFS= read -r -d '' cron_probe <<'EOF' || true
+$df = array_map('trim', explode(',', (string) ini_get('disable_functions')));
+$ob = array_map('trim', explode(':', (string) ini_get('open_basedir')));
+foreach (['proc_open', 'proc_close', 'proc_get_status', 'proc_terminate', 'proc_nice', 'exec', 'system', 'passthru', 'shell_exec', 'popen', 'mail'] as $fn) {
+    if (!in_array($fn, $df, true)) { fwrite(STDERR, "cron missing disable: $fn\n"); exit(1); }
+}
+foreach (['putenv', 'posix_geteuid', 'posix_isatty'] as $fn) {
+    if (in_array($fn, $df, true)) { fwrite(STDERR, "cron unexpectedly disables: $fn\n"); exit(1); }
+}
+foreach (['/var/www/html', '/var/run/sockets/notify/notify.sock'] as $p) {
+    if (!in_array($p, $ob, true)) { fwrite(STDERR, "cron missing open_basedir: $p\n"); exit(1); }
+}
+foreach (['/var/www/.wp-cli', '/usr/bin'] as $p) {
+    if (in_array($p, $ob, true)) { fwrite(STDERR, "cron exposes forbidden open_basedir: $p\n"); exit(1); }
+}
+EOF
+
+  init_hardened_docker_args 16m
+  append_cron_profile_env
+  append_php_config_mounts
+  SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" -r "${cron_probe}")
+  docker "${SMOKE_DOCKER_ARGS[@]}" || die "Cron PHP profile directive check failed for ${image_tag}"
+
+  init_hardened_docker_args 16m
+  append_cron_profile_env
+  append_php_config_mounts
+  SMOKE_DOCKER_ARGS+=("${image_tag}" --skip-packages --version)
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || die "wp --skip-packages --version failed under cli-cron for ${image_tag}"
+  case "${output}" in
+  *"WP-CLI"*)
+    ;;
+  *)
+    die "Cron wp --version output missing WP-CLI banner for ${image_tag}"
+    ;;
+  esac
+  case "${output}" in
+  *"Warning:"* | *"open_basedir"*)
+    die "Cron wp --version emitted unexpected PHP warning in ${image_tag}"
+    ;;
+  *)
     ;;
   esac
 }
@@ -257,11 +393,13 @@ main() {
 
   SMOKE_TMP_DIR="$(mktemp -d)" || die "Failed to create temporary directory"
   prepare_smoke_php
+  prepare_hostile_wp_cli_yml
 
   verify_forbidden_binaries "${image_tag}"
   verify_required_binaries_and_env "${image_tag}"
   verify_wp_cli_info "${image_tag}"
   verify_php_runtime "${image_tag}" "${expected_php_version}"
+  verify_php_profiles "${image_tag}" "${expected_php_version}"
 
   printf '[smoke-cli] All checks passed for %s (PHP %s)\n' "${image_tag}" "${expected_php_version}"
   cleanup

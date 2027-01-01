@@ -41,6 +41,16 @@ if [ -n "\${MOCK_DOCKER_LOG:-}" ]; then
   printf '%s\n' "\$*" >>"\${MOCK_DOCKER_LOG}"
 fi
 case "\$*" in
+*"LESSSECURE"*)
+  case "\${MODE}" in
+  required_fail)
+    exit 1
+    ;;
+  *)
+    exit 0
+    ;;
+  esac
+  ;;
 *"test ! -e"*)
   case "\${MODE}" in
   forbidden_present)
@@ -58,16 +68,6 @@ case "\$*" in
     ;;
   esac
   ;;
-*"LESSSECURE"*)
-  case "\${MODE}" in
-  required_fail)
-    exit 1
-    ;;
-  *)
-    exit 0
-    ;;
-  esac
-  ;;
 *"--info"*)
   case "\${MODE}" in
   wp_info_fail)
@@ -77,8 +77,76 @@ case "\$*" in
     printf 'unexpected output\n'
     exit 0
     ;;
-  *)
+  wp_info_missing_config)
     printf 'OS:\tLinux\nPHP binary:\t/usr/bin/php8.5\n'
+    exit 0
+    ;;
+  wp_info_loaded_project)
+    printf 'PHP binary:\t/usr/bin/php8.5\nWP-CLI global config:\t/usr/local/share/wordpress/wp-cli.config.yml\nWP-CLI project config:\t/var/www/html/wp-cli.yml\n'
+    exit 0
+    ;;
+  wp_info_warning)
+    printf 'PHP binary:\t/usr/bin/php8.5\nWP-CLI global config:\t/usr/local/share/wordpress/wp-cli.config.yml\n'
+    printf 'PHP Warning: open_basedir restriction in effect.\n' >&2
+    exit 0
+    ;;
+  *)
+    printf 'OS:\tLinux\nPHP binary:\t/usr/bin/php8.5\nWP-CLI global config:\t/usr/local/share/wordpress/wp-cli.config.yml\n'
+    exit 0
+    ;;
+  esac
+  ;;
+*"base missing disable"*)
+  case "\${MODE}" in
+  base_profile_fail)
+    exit 1
+    ;;
+  *)
+    exit 0
+    ;;
+  esac
+  ;;
+*"cron missing disable"*)
+  case "\${MODE}" in
+  cron_directive_fail)
+    exit 1
+    ;;
+  *)
+    exit 0
+    ;;
+  esac
+  ;;
+*"--skip-packages --version"*)
+  case "\${MODE}" in
+  cron_wp_version_fail)
+    exit 1
+    ;;
+  cron_wp_version_bad_output)
+    printf 'unexpected banner\n'
+    exit 0
+    ;;
+  cron_wp_version_warning)
+    printf 'WP-CLI 3.0.1\n'
+    printf 'PHP Warning: open_basedir restriction in effect.\n' >&2
+    exit 0
+    ;;
+  *)
+    printf 'WP-CLI 3.0.1\n'
+    exit 0
+    ;;
+  esac
+  ;;
+*"PHP_INI_SCAN_DIR=:/etc/php/current/cli-cron"*)
+  case "\${MODE}" in
+  cron_runtime_fail)
+    exit 1
+    ;;
+  cron_runtime_bad_output)
+    printf 'Missing extension: imagick\n'
+    exit 0
+    ;;
+  *)
+    printf 'SMOKE_OK\n'
     exit 0
     ;;
   esac
@@ -292,7 +360,8 @@ test_main_happy_path_passes() {
   log_contents="$(cat "${docker_log}")"
   assert_equals "0" "${exit_code}"
   assert_contains "All checks passed" "${output}"
-  assert_contains "SMOKE_SKIP_DISABLE_FUNCTIONS=1" "${log_contents}"
+  assert_contains "PHP_INI_SCAN_DIR=:/etc/php/current/cli-cron" "${log_contents}"
+  assert_contains "/var/www/html/wp-cli.yml:ro" "${log_contents}"
 }
 
 test_verify_forbidden_binaries_fails_when_present() {
@@ -350,6 +419,148 @@ test_verify_wp_cli_info_fails_on_missing_php_binary() {
   PATH="${TEST_ORIG_PATH}"
   assert_equals "1" "${exit_code}"
   assert_contains "missing PHP binary line" "${output}"
+}
+
+test_verify_wp_cli_info_fails_on_missing_global_config() {
+  local exit_code
+  local output
+  install_mock_docker wp_info_missing_config
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_wp_cli_info "${TEST_IMAGE}") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "missing immutable WP_CLI_CONFIG_PATH" "${output}"
+}
+
+test_verify_wp_cli_info_fails_when_project_config_loaded() {
+  local exit_code
+  local output
+  install_mock_docker wp_info_loaded_project
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_wp_cli_info "${TEST_IMAGE}") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "unexpectedly loaded project wp-cli.yml" "${output}"
+}
+
+test_verify_wp_cli_info_fails_on_php_warning() {
+  local exit_code
+  local output
+  install_mock_docker wp_info_warning
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_wp_cli_info "${TEST_IMAGE}") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "unexpected PHP warning" "${output}"
+}
+
+test_verify_php_profiles_failures() {
+  local exit_code
+  local output
+  SMOKE_TMP_DIR="${TEST_TMP_DIR}"
+
+  install_mock_docker base_profile_fail
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "Base CLI PHP profile check failed" "${output}"
+
+  install_mock_docker cron_runtime_fail
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "Cron PHP profile runtime checks failed" "${output}"
+
+  install_mock_docker cron_runtime_bad_output
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "Cron PHP profile runtime checks did not return SMOKE_OK" "${output}"
+
+  install_mock_docker cron_directive_fail
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "Cron PHP profile directive check failed" "${output}"
+
+  install_mock_docker cron_wp_version_fail
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "wp --skip-packages --version failed under cli-cron" "${output}"
+
+  install_mock_docker cron_wp_version_bad_output
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "missing WP-CLI banner" "${output}"
+
+  install_mock_docker cron_wp_version_warning
+  PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}"
+  set +e
+  output="$( (verify_php_profiles "${TEST_IMAGE}" "8.5") 2>&1)"
+  exit_code=$?
+  set -e
+  PATH="${TEST_ORIG_PATH}"
+  assert_equals "1" "${exit_code}"
+  assert_contains "unexpected PHP warning" "${output}"
+}
+
+test_prepare_hostile_wp_cli_yml_success_and_failure() {
+  local work_dir
+  local exit_code
+  work_dir="$(mktemp -d)"
+  SMOKE_TMP_DIR="${work_dir}"
+  prepare_hostile_wp_cli_yml
+  assert_file_exists "${work_dir}/hostile-wp-cli.yml"
+  rm -rf "${work_dir}"
+
+  work_dir="$(mktemp -d)"
+  SMOKE_TMP_DIR="${work_dir}"
+  cat >"${TEST_TMP_DIR}/bin/chmod" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  chmod 0755 "${TEST_TMP_DIR}/bin/chmod"
+  set +e
+  (PATH="${TEST_TMP_DIR}/bin:${TEST_ORIG_PATH}" prepare_hostile_wp_cli_yml) >/dev/null 2>&1
+  exit_code=$?
+  set -e
+  assert_equals "1" "${exit_code}"
+  rm -rf "${work_dir}"
 }
 
 test_verify_php_runtime_fails_on_error() {
