@@ -361,6 +361,7 @@ test_main_happy_path_passes() {
   assert_equals "0" "${exit_code}"
   assert_contains "All checks passed" "${output}"
   assert_contains "PHP_INI_SCAN_DIR=:/etc/php/current/cli-cron" "${log_contents}"
+  assert_contains "WP_CLI_SYSTEM_SETTINGS_PATH" "${log_contents}"
   assert_contains "/var/www/html/wp-cli.yml:ro" "${log_contents}"
 }
 
@@ -461,6 +462,7 @@ test_verify_wp_cli_info_fails_on_php_warning() {
   PATH="${TEST_ORIG_PATH}"
   assert_equals "1" "${exit_code}"
   assert_contains "unexpected PHP warning" "${output}"
+  assert_contains "open_basedir restriction in effect." "${output}"
 }
 
 test_verify_php_profiles_failures() {
@@ -537,6 +539,7 @@ test_verify_php_profiles_failures() {
   PATH="${TEST_ORIG_PATH}"
   assert_equals "1" "${exit_code}"
   assert_contains "unexpected PHP warning" "${output}"
+  assert_contains "open_basedir restriction in effect." "${output}"
 }
 
 test_prepare_hostile_wp_cli_yml_success_and_failure() {

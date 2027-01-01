@@ -34,6 +34,21 @@ die() {
   exit 1
 }
 
+fail_with_output() {
+  local message
+  local output
+  message="${1:-Unexpected failure}"
+  output="${2:-}"
+  case "${output}" in
+  "")
+    ;;
+  *)
+    printf '%s\n' "${output}" >&2
+    ;;
+  esac
+  die "${message}"
+}
+
 usage() {
   printf 'Usage: %s [OPTIONS] <IMAGE_TAG> <EXPECTED_PHP_VERSION>\n' "$0"
   printf 'Run runtime smoke tests against a scratch WP-CLI image.\n'
@@ -165,6 +180,7 @@ verify_required_binaries_and_env() {
 set -eu
 test "${LESSSECURE:-}" = "1"
 test "${WP_CLI_CONFIG_PATH:-}" = "/usr/local/share/wordpress/wp-cli.config.yml"
+test "${WP_CLI_SYSTEM_SETTINGS_PATH:-}" = "/usr/local/share/wordpress/wp-cli.config.yml"
 test -r /usr/local/share/wordpress/wp-cli.config.yml
 test "$(pwd)" = "/usr/local/share/wordpress"
 for mu in wp-notify.php wp-transliterator.php wp-translation-updates-disabler.php wp-acf-editor-control.php; do
@@ -210,36 +226,37 @@ verify_wp_cli_info() {
   local image_tag
   local output
   image_tag="${1}"
+  output=""
   printf '[smoke-cli] Verifying wp --info in %s\n' "${image_tag}"
   init_hardened_docker_args 16m
   append_php_config_mounts
   SMOKE_DOCKER_ARGS+=(-v "${SMOKE_TMP_DIR}/hostile-wp-cli.yml:/var/www/html/wp-cli.yml:ro")
   SMOKE_DOCKER_ARGS+=("${image_tag}" --info)
-  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || die "wp --info failed for ${image_tag}"
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || fail_with_output "wp --info failed for ${image_tag}" "${output}"
   case "${output}" in
   *"PHP binary:"*)
     ;;
   *)
-    die "wp --info output missing PHP binary line for ${image_tag}"
+    fail_with_output "wp --info output missing PHP binary line for ${image_tag}" "${output}"
     ;;
   esac
   case "${output}" in
   *"/usr/local/share/wordpress/wp-cli.config.yml"*)
     ;;
   *)
-    die "wp --info output missing immutable WP_CLI_CONFIG_PATH for ${image_tag}"
+    fail_with_output "wp --info output missing immutable WP_CLI_CONFIG_PATH for ${image_tag}" "${output}"
     ;;
   esac
   case "${output}" in
   *"/var/www/html/wp-cli.yml"*)
-    die "wp --info unexpectedly loaded project wp-cli.yml in ${image_tag}"
+    fail_with_output "wp --info unexpectedly loaded project wp-cli.yml in ${image_tag}" "${output}"
     ;;
   *)
     ;;
   esac
   case "${output}" in
   *"Warning:"* | *"open_basedir"*)
-    die "wp --info emitted unexpected PHP warning in ${image_tag}"
+    fail_with_output "wp --info emitted unexpected PHP warning in ${image_tag}" "${output}"
     ;;
   *)
     ;;
@@ -252,18 +269,19 @@ verify_php_runtime() {
   local output
   image_tag="${1}"
   expected_php_version="${2}"
+  output=""
   printf '[smoke-cli] Executing PHP CLI runtime checks for %s\n' "${image_tag}"
   init_hardened_docker_args 32m
   SMOKE_DOCKER_ARGS+=(-e "EXPECTED_PHP_VERSION=${expected_php_version}")
   append_php_config_mounts
   SMOKE_DOCKER_ARGS+=(-v "${SMOKE_TMP_DIR}/smoke.php:/var/www/html/smoke.php:ro")
   SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" /var/www/html/smoke.php)
-  output="$(docker "${SMOKE_DOCKER_ARGS[@]}")" || die "PHP CLI runtime checks failed for ${image_tag}"
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || fail_with_output "PHP CLI runtime checks failed for ${image_tag}" "${output}"
   case "${output}" in
   *"SMOKE_OK"*)
     ;;
   *)
-    die "PHP CLI runtime checks did not return SMOKE_OK for ${image_tag}"
+    fail_with_output "PHP CLI runtime checks did not return SMOKE_OK for ${image_tag}" "${output}"
     ;;
   esac
 }
@@ -276,6 +294,7 @@ verify_php_profiles() {
   local output
   image_tag="${1}"
   expected_php_version="${2}"
+  output=""
   printf '[smoke-cli] Verifying base CLI and cron PHP profiles for %s\n' "${image_tag}"
 
   IFS= read -r -d '' base_probe <<'EOF' || true
@@ -304,12 +323,12 @@ EOF
   append_php_config_mounts
   SMOKE_DOCKER_ARGS+=(-v "${SMOKE_TMP_DIR}/smoke.php:/var/www/html/smoke.php:ro")
   SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" /var/www/html/smoke.php)
-  output="$(docker "${SMOKE_DOCKER_ARGS[@]}")" || die "Cron PHP profile runtime checks failed for ${image_tag}"
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || fail_with_output "Cron PHP profile runtime checks failed for ${image_tag}" "${output}"
   case "${output}" in
   *"SMOKE_OK"*)
     ;;
   *)
-    die "Cron PHP profile runtime checks did not return SMOKE_OK for ${image_tag}"
+    fail_with_output "Cron PHP profile runtime checks did not return SMOKE_OK for ${image_tag}" "${output}"
     ;;
   esac
 
@@ -336,21 +355,22 @@ EOF
   SMOKE_DOCKER_ARGS+=(--entrypoint /usr/local/bin/php "${image_tag}" -r "${cron_probe}")
   docker "${SMOKE_DOCKER_ARGS[@]}" || die "Cron PHP profile directive check failed for ${image_tag}"
 
+  output=""
   init_hardened_docker_args 16m
   append_cron_profile_env
   append_php_config_mounts
   SMOKE_DOCKER_ARGS+=("${image_tag}" --skip-packages --version)
-  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || die "wp --skip-packages --version failed under cli-cron for ${image_tag}"
+  output="$(docker "${SMOKE_DOCKER_ARGS[@]}" 2>&1)" || fail_with_output "wp --skip-packages --version failed under cli-cron for ${image_tag}" "${output}"
   case "${output}" in
   *"WP-CLI"*)
     ;;
   *)
-    die "Cron wp --version output missing WP-CLI banner for ${image_tag}"
+    fail_with_output "Cron wp --version output missing WP-CLI banner for ${image_tag}" "${output}"
     ;;
   esac
   case "${output}" in
   *"Warning:"* | *"open_basedir"*)
-    die "Cron wp --version emitted unexpected PHP warning in ${image_tag}"
+    fail_with_output "Cron wp --version emitted unexpected PHP warning in ${image_tag}" "${output}"
     ;;
   *)
     ;;

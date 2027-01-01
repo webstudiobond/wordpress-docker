@@ -390,7 +390,8 @@ ENV LC_ALL=C.UTF-8 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt \
     LESSSECURE=1 \
-    WP_CLI_CONFIG_PATH=/usr/local/share/wordpress/wp-cli.config.yml
+    WP_CLI_CONFIG_PATH=/usr/local/share/wordpress/wp-cli.config.yml \
+    WP_CLI_SYSTEM_SETTINGS_PATH=/usr/local/share/wordpress/wp-cli.config.yml
 
 COPY --from=cli-rootfs /out/ /
 COPY --from=wp-guard-builder --chmod=0555 /bin/wp-guard /usr/local/bin/wp-guard
