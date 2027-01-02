@@ -1,11 +1,14 @@
 # Allowlist map for wp-cron.php (http context)
 # Pairs with wp-cron-access.conf in the server block.
 #
-# When host cron runs WP-CLI directly (WORDPRESS_DISABLE_CRON=true), no HTTP access to
-# wp-cron.php is needed at all — leave every IP entry below commented out.
-# When WordPress's built-in virtual cron remains enabled, WordPress requests its own
-# public URL, which routes through Cloudflare and Edge Angie so that $remote_addr
-# resolves to the server's public IP.
+# Even with WORDPRESS_DISABLE_CRON=true and host WP-CLI cron enabled, WordPress still
+# sends internal POST loopback requests to wp-cron.php (e.g., for the Site Health
+# loopback check). Because loopback requests route through Cloudflare and Edge Angie,
+# $remote_addr resolves to the server's outbound public IPv4 or IPv6 address.
+# Uncomment and replace the placeholder entries below with the server's public IPv4
+# (and IPv6, if applicable) address so loopback checks pass while public access stays
+# blocked. Leave all entries commented out only if you intentionally block wp-cron.php
+# for all clients and accept the Site Health loopback 404 warning.
 #
 # In Angie map blocks, exact string matches take precedence over regular expressions, so
 # each uncommented entry grants access to a single IP address; add one line per trusted IP.

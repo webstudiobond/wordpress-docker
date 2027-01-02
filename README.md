@@ -831,7 +831,7 @@ sudo chmod 0644 /etc/cron.d/wordpress-${SITE_USER}
 
 ### 3. Block Public Access to `wp-cron.php`
 
-Once host cron runs WP-CLI directly, nothing requires HTTP access to `wp-cron.php`, yet the endpoint remains publicly reachable: `DISABLE_WP_CRON` only stops WordPress from spawning loopback cron requests on page loads, while direct HTTP requests still bootstrap the full application inside a PHP-FPM worker. Two optional snippets restrict HTTP access to this endpoint: `wp-cron-allowlist.conf` defines the IP allowlist map, and `wp-cron-access.conf` returns Angie's static 404 response to all other clients.
+`DISABLE_WP_CRON` only stops WordPress from spawning loopback cron requests on page loads, while `wp-cron.php` itself remains publicly reachable and bootstraps the full application inside a PHP-FPM worker on every direct HTTP request. At the same time, WordPress still sends internal `POST` loopback requests to `wp-cron.php` (for example, in the Site Health loopback check) even when `WORDPRESS_DISABLE_CRON=true` and host cron runs WP-CLI directly. Two optional snippets restrict HTTP access to this endpoint: `wp-cron-allowlist.conf` defines the IP allowlist map, and `wp-cron-access.conf` returns Angie's static 404 response to all other clients.
 
 ```bash
 REPO="https://raw.githubusercontent.com/webstudiobond/wordpress-docker/main"
@@ -842,7 +842,7 @@ sudo chown root:${SITE_USER} /home/${SITE_USER}/config/angie/conf.d/wp-cron-*.co
 sudo chmod 0640 /home/${SITE_USER}/config/angie/conf.d/wp-cron-*.conf
 ```
 
-With `WORDPRESS_DISABLE_CRON=true` (recommended, especially on multi-tenant hosts sharing an outbound public IP), leave all IP entries in `wp-cron-allowlist.conf` commented out so `wp-cron.php` is blocked for everyone. Only on sites where WordPress's built-in virtual cron remains enabled, uncomment an example entry and replace the loopback address with the server's public IPv4 (and IPv6, if applicable) address — loopback requests route through Cloudflare and Edge Angie and arrive bearing the server's public IP.
+Uncomment the example entries in `wp-cron-allowlist.conf` and replace the placeholder loopback addresses with the server's outbound public IPv4 and IPv6 addresses (if IPv6 is enabled): WordPress loopback requests route through Cloudflare and Edge Angie and arrive bearing the server's public IP, so omitting either address causes Site Health loopback checks to fail with HTTP 404 even when host WP-CLI cron is active. Leave all entries commented out only if you intentionally prefer blocking `wp-cron.php` completely (for instance, on strict multi-tenant hosts sharing an outbound public IP) and accept the resulting false-positive loopback warning in Site Health.
 
 Apply the configuration by restarting the site's Angie container:
 
