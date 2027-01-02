@@ -1,3 +1,6 @@
+# Bad bot blocking by User-Agent.
+# Included at the server level ahead of wphide-nginx.conf and rocket-nginx.conf
+# so rewritten paths and cached pages are checked as well.
 if ($http_user_agent ~* "AhrefsBot"){return 403;}
 if ($http_user_agent ~* "SemrushBot"){return 403;}
 if ($http_user_agent ~* "dotbot"){return 403;}

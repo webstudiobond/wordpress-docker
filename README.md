@@ -572,6 +572,8 @@ Review and customize the configuration as needed (for example, add the `www` sub
 nano ${DATA_ANGIE}/conf.d/domains/${SITE_USER}.conf
 ```
 
+**Security headers.** The Edge virtual host template is the single source of truth for baseline security headers: it attaches them, along with HSTS, to every response — including the anonymous error pages served directly by Edge Angie when a site container is unavailable. The internal Angie container sets only content-dependent headers, such as `Content-Security-Policy` for dynamic PHP responses and `Cache-Control` for static assets. Edge Angie also strips any upstream copies of the baseline headers (`proxy_hide_header`), preventing duplicates from stray local snippets. Preserve this separation of concerns: do not add baseline headers to `angie.conf` or `conf.d/` snippets, and ensure existing Edge domain configs (or any custom perimeter proxy) include the full baseline header set when upgrading.
+
 </details>
 
 ---
@@ -826,6 +828,27 @@ sudo chmod 0644 /etc/cron.d/wordpress-${SITE_USER}
 > * **Security & Permissions:** The host executes `docker compose` as `root` (to access the Docker daemon socket), while the WP-CLI container process inside strictly runs unprivileged under `${APP_UID}:${APP_GID}` (`${SITE_USER}`).
 > * **Non-Interactive Shell:** Cron runs in a non-interactive shell without sourcing user shell configurations like `~/.bashrc`. Therefore, full `docker compose -f ...` commands must be used instead of shell aliases (`wp_mysite`).
 > * **Cron File Naming:** Files in `/etc/cron.d/` must contain only alphanumeric characters, underscores, and hyphens (no periods or extensions).
+
+### 3. Block Public Access to `wp-cron.php`
+
+Once host cron runs WP-CLI directly, nothing requires HTTP access to `wp-cron.php`, yet the endpoint remains publicly reachable: `DISABLE_WP_CRON` only stops WordPress from spawning loopback cron requests on page loads, while direct HTTP requests still bootstrap the full application inside a PHP-FPM worker. Two optional snippets restrict HTTP access to this endpoint: `wp-cron-allowlist.conf` defines the IP allowlist map, and `wp-cron-access.conf` returns Angie's static 404 response to all other clients.
+
+```bash
+REPO="https://raw.githubusercontent.com/webstudiobond/wordpress-docker/main"
+
+sudo curl -fsSL ${REPO}/config/angie/conf.d/wp-cron-allowlist.conf.example -o /home/${SITE_USER}/config/angie/conf.d/wp-cron-allowlist.conf
+sudo curl -fsSL ${REPO}/config/angie/conf.d/wp-cron-access.conf.example -o /home/${SITE_USER}/config/angie/conf.d/wp-cron-access.conf
+sudo chown root:${SITE_USER} /home/${SITE_USER}/config/angie/conf.d/wp-cron-*.conf
+sudo chmod 0640 /home/${SITE_USER}/config/angie/conf.d/wp-cron-*.conf
+```
+
+With `WORDPRESS_DISABLE_CRON=true` (recommended, especially on multi-tenant hosts sharing an outbound public IP), leave all IP entries in `wp-cron-allowlist.conf` commented out so `wp-cron.php` is blocked for everyone. Only on sites where WordPress's built-in virtual cron remains enabled, uncomment an example entry and replace the loopback address with the server's public IPv4 (and IPv6, if applicable) address — loopback requests route through Cloudflare and Edge Angie and arrive bearing the server's public IP.
+
+Apply the configuration by restarting the site's Angie container:
+
+```bash
+docker compose -f /home/${SITE_USER}/docker-compose.yaml restart angie
+```
 
 </details>
 

@@ -1,0 +1,7 @@
+# Blocks public access to wp-cron.php for any IP address not listed in wp-cron-allowlist.conf (http context).
+# Included at the server level ahead of wphide-nginx.conf and rocket-nginx.conf; unauthorized requests
+# receive a 404 response, matching Angie's behavior for other restricted WordPress files.
+
+if ($wp_cron_denied) {
+    return 404;
+}

@@ -1,0 +1,21 @@
+# 7G FIREWALL - NGINX v1.6 - Request Enforcement
+# @ https://perishablepress.com/7g-firewall-nginx/
+# Included inside the server block before rocket-nginx.conf so cached pages are
+# checked as well (a cache hit ends the server rewrite phase for later includes).
+# Requires the maps defined in firewall-7g.conf (http context).
+#
+# Use only on sites without WP Hide. WP Hide generates and manages its own complete
+# firewall under the same variable names across plugin updates, so never enable this
+# pair alongside WP Hide.
+
+if ($bad_querystring_7g) {
+    return 403;
+}
+
+if ($bad_request_7g) {
+    return 403;
+}
+
+if ($bad_bot_7g) {
+    return 403;
+}

@@ -1,0 +1,18 @@
+# Restrict WP Rocket debug headers (X-Rocket-Nginx-*) to trusted administrator IPs and strip
+# them from static assets so a CDN cannot cache them. Picked up automatically by global.*.conf
+# includes in rocket-nginx.conf; inert when rocket-nginx.conf is inactive.
+# Replace 127.0.0.1 with the administrator's real client IP (as restored from Edge Angie).
+# To allow multiple addresses, duplicate the $remote_addr block below.
+set $rocket_debug_hidden 1;
+if ($remote_addr = "127.0.0.1") {
+    set $rocket_debug_hidden 0;
+}
+if ($uri ~* "\.(css|js|map|png|jpe?g|gif|webp|avif|svg|svgz|ico|woff2?|ttf|eot|otf|mp4|webm|mp3|ogg|pdf|zip)$") {
+    set $rocket_debug_hidden 1;
+}
+if ($rocket_debug_hidden = 1) {
+    set $rocket_is_bypassed "";
+    set $rocket_reason "";
+    set $rocket_file "";
+    set $rocket_device "";
+}

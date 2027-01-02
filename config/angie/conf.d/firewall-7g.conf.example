@@ -1,5 +1,7 @@
 # 7G FIREWALL - NGINX v1.6
 # @ https://perishablepress.com/7g-firewall-nginx/
+# Map definitions only (http context); matching requests are rejected by
+# firewall-7g-rules.conf in the server block.
 map $query_string $bad_querystring_7g {
     default 0;
     "~*([a-z0-9]{2000,})" 1;

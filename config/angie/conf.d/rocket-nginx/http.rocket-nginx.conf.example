@@ -1,15 +1,6 @@
-add_header X-Download-Options "noopen";
-add_header X-Frame-Options "SAMEORIGIN";
-add_header Strict-Transport-Security "max-age=2592000; preload";
-add_header X-XSS-Protection "1; mode=block";
-add_header Permissions-Policy "accelerometer=(), gamepad=(), gyroscope=()";
-add_header Cross-Origin-Resource-Policy "cross-origin";
-add_header Cross-Origin-Opener-Policy "unsafe-none";
-add_header Cross-Origin-Embedder-Policy "unsafe-none";
-add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-add_header X-Content-Type-Options "nosniff";
-add_header X-Permitted-Cross-Domain-Policies "none";
-
+# Baseline security headers and HSTS are added by Edge Angie, which strips any upstream
+# duplicates. Do not repeat them here; keep this file scoped strictly to the site's CSP.
+#
 # Research and rationale on CSP adoption:
 # https://cdua.org/research/csp-adoption-among-ukrainian-sme-websites-12-percent-in-march-2025/
 #

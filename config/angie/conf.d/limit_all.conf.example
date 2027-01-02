@@ -11,3 +11,8 @@
 
 limit_req zone=limit_50r_mysite burst=200 delay=180;
 limit_conn addr_mysite 100;
+
+# Return HTTP 429 so rate-limited requests remain distinguishable in Edge access logs
+# (the default 503 would be remapped to 502 by angie.conf, which also serves a custom 429 page).
+limit_req_status 429;
+limit_conn_status 429;
