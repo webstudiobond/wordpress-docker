@@ -112,12 +112,17 @@ define('FS_METHOD', 'direct');
 define('FS_CHMOD_DIR', octdec(getenv_docker('WORDPRESS_FS_CHMOD_DIR', '0700')));
 define('FS_CHMOD_FILE', octdec(getenv_docker('WORDPRESS_FS_CHMOD_FILE', '0600')));
 
+$wpSiteurl = getenv_docker('WORDPRESS_SITEURL');
 $content_dir = getenv_docker('WORDPRESS_CONTENT_DIR', 'wp-content');
 if ($content_dir !== 'wp-content') {
     define('WP_CONTENT_DIR', __DIR__ . '/' . $content_dir);
-    $http_host = is_string($_SERVER['HTTP_HOST'] ?? null) ? $_SERVER['HTTP_HOST'] : 'localhost';
-    $http_scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https://' : 'http://';
-    define('WP_CONTENT_URL', $http_scheme . $http_host . '/' . $content_dir);
+    $site_url = rtrim($wpSiteurl, '/');
+    if ($site_url === '') {
+        $http_host = is_string($_SERVER['HTTP_HOST'] ?? null) ? $_SERVER['HTTP_HOST'] : 'localhost';
+        $http_scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https://' : 'http://';
+        $site_url = $http_scheme . $http_host;
+    }
+    define('WP_CONTENT_URL', $site_url . '/' . $content_dir);
 }
 
 define('WP_TEMP_DIR', '/var/www/tmp');
@@ -136,7 +141,7 @@ if (($disableCron = getenv_docker('WORDPRESS_DISABLE_CRON')) !== '') {
 if ($wpHome = getenv_docker('WORDPRESS_HOME')) {
     define('WP_HOME', $wpHome);
 }
-if ($wpSiteurl = getenv_docker('WORDPRESS_SITEURL')) {
+if ($wpSiteurl !== '') {
     define('WP_SITEURL', $wpSiteurl);
 }
 

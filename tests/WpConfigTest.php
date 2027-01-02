@@ -8,6 +8,11 @@ use PHPUnit\Framework\TestCase;
 
 final class WpConfigTest extends TestCase
 {
+    private const string LOADED_MARKER_SETTINGS = "<?php\necho 'WP_LOADED_OK';\n";
+
+    private const string CONTENT_URL_PROBE_SETTINGS
+        = "<?php\necho defined('WP_CONTENT_URL') ? WP_CONTENT_URL : 'UNDEFINED', PHP_EOL;\n";
+
     private string $testTmpDir;
 
     protected function setUp(): void
@@ -25,105 +30,56 @@ final class WpConfigTest extends TestCase
 
     public function testMissingSecretsThrowsRuntimeException(): void
     {
-        $sourceConfig = dirname(__DIR__) . '/examples/data/wp-config.php.example';
-        $targetConfig = $this->testTmpDir . '/wp-config.php';
-        copy($sourceConfig, $targetConfig);
+        $result = $this->runConfig(['PATH' => (string) getenv('PATH')], self::LOADED_MARKER_SETTINGS);
 
-        $command = sprintf(
-            '%s -d display_errors=1 %s',
-            escapeshellarg(PHP_BINARY),
-            escapeshellarg($targetConfig)
-        );
-
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
-
-        $env = [
-            'PATH' => (string) getenv('PATH'),
-        ];
-
-        $process = proc_open($command, $descriptors, $pipes, $this->testTmpDir, $env);
-        $this->assertIsResource($process);
-
-        fclose($pipes[0]);
-        $stdout = (string) stream_get_contents($pipes[1]);
-        $stderr = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-
-        $exitCode = proc_close($process);
-
-        $this->assertNotSame(0, $exitCode);
-        $output = $stdout . $stderr;
+        $this->assertNotSame(0, $result['exit_code']);
+        $output = $result['output'] . $result['stderr'];
         $this->assertStringContainsString('Required Docker Secrets are missing or empty.', $output);
     }
 
     public function testExecutionWithValidSecretsAndMockSettings(): void
     {
-        $sourceConfig = dirname(__DIR__) . '/examples/data/wp-config.php.example';
-        $targetConfig = $this->testTmpDir . '/wp-config.php';
-        copy($sourceConfig, $targetConfig);
-
-        file_put_contents($this->testTmpDir . '/wp-settings.php', "<?php\necho 'WP_LOADED_OK';\n");
-
-        $requiredSecrets = [
-            'db_name' => 'test_db',
-            'db_user' => 'test_user',
-            'db_password' => 'dummy_pass',
-            'table_prefix' => 'wp_',
-            'auth_key' => 'dummy_auth_val',
-            'secure_auth_key' => 'dummy_secure_val',
-            'logged_in_key' => 'dummy_logged_val',
-            'nonce_key' => 'dummy_nonce_val',
-            'auth_salt' => 'dummy_auth_salt',
-            'secure_auth_salt' => 'dummy_secure_salt',
-            'logged_in_salt' => 'dummy_logged_salt',
-            'nonce_salt' => 'dummy_nonce_salt',
-        ];
-
-        $env = [
-            'PATH' => (string) getenv('PATH'),
-        ];
-
-        foreach ($requiredSecrets as $key => $val) {
-            $filePath = $this->testTmpDir . '/secrets/' . $key . '.txt';
-            file_put_contents($filePath, $val . "\r\n");
-            $env['WORDPRESS_' . strtoupper($key) . '_FILE'] = $filePath;
-        }
-
+        $env = $this->validSecretsEnv();
         $env['WORDPRESS_DEBUG'] = 'true';
         $env['WORDPRESS_DISABLE_CRON'] = 'true';
         $env['WORDPRESS_CLI_HOST'] = 'example.com';
         $env['WP_REDIS_DISABLED'] = 'true';
 
-        $command = sprintf(
-            '%s -d display_errors=1 %s',
-            escapeshellarg(PHP_BINARY),
-            escapeshellarg($targetConfig)
-        );
+        $result = $this->runConfig($env, self::LOADED_MARKER_SETTINGS);
 
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
+        $this->assertSame(0, $result['exit_code'], "STDERR: {$result['stderr']}");
+        $this->assertStringContainsString('WP_LOADED_OK', $result['output']);
+    }
+
+    public function testContentUrlResolutionForCustomContentDir(): void
+    {
+        /** @var array<string, array{string|null, string}> $cases */
+        $cases = [
+            'site url anchors the content url' => ['https://example.com', 'https://example.com/content'],
+            'trailing slash is trimmed' => ['https://example.com/', 'https://example.com/content'],
+            'unset site url falls back to the request host' => [null, 'http://localhost/content'],
         ];
 
-        $process = proc_open($command, $descriptors, $pipes, $this->testTmpDir, $env);
-        $this->assertIsResource($process);
+        foreach ($cases as $label => [$siteUrl, $expected]) {
+            $env = $this->validSecretsEnv();
+            $env['WORDPRESS_CONTENT_DIR'] = 'content';
+            if ($siteUrl !== null) {
+                $env['WORDPRESS_SITEURL'] = $siteUrl;
+            }
 
-        fclose($pipes[0]);
-        $stdout = (string) stream_get_contents($pipes[1]);
-        $stderr = (string) stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
+            $result = $this->runConfig($env, self::CONTENT_URL_PROBE_SETTINGS);
 
-        $exitCode = proc_close($process);
+            $this->assertSame(0, $result['exit_code'], "{$label}: STDERR: {$result['stderr']}");
+            $this->assertSame($expected, trim($result['output']), $label);
+        }
+    }
 
-        $this->assertSame(0, $exitCode, "STDERR: {$stderr}");
-        $this->assertStringContainsString('WP_LOADED_OK', $stdout);
+    public function testContentUrlStaysUndefinedForDefaultContentDir(): void
+    {
+        $result = $this->runConfig($this->validSecretsEnv(), self::CONTENT_URL_PROBE_SETTINGS);
+
+        $this->assertSame(0, $result['exit_code'], "STDERR: {$result['stderr']}");
+        $this->assertSame('UNDEFINED', trim($result['output']));
     }
 
     public function testHelperFunctionsDirectly(): void
@@ -194,6 +150,71 @@ PHP;
         $this->assertSame('my_secret_value', $data['secret']);
         $this->assertSame('hello_env', $data['env1']);
         $this->assertSame('fallback_val', $data['env2']);
+    }
+
+    /**
+     * @param array<string, string> $env
+     * @return array{exit_code: int, output: string, stderr: string}
+     */
+    private function runConfig(array $env, string $settingsSource): array
+    {
+        $targetConfig = $this->testTmpDir . '/wp-config.php';
+        copy(dirname(__DIR__) . '/examples/data/wp-config.php.example', $targetConfig);
+        file_put_contents($this->testTmpDir . '/wp-settings.php', $settingsSource);
+
+        $command = sprintf(
+            '%s -d display_errors=1 %s',
+            escapeshellarg(PHP_BINARY),
+            escapeshellarg($targetConfig)
+        );
+
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+
+        $process = proc_open($command, $descriptors, $pipes, $this->testTmpDir, $env);
+        $this->assertIsResource($process);
+
+        fclose($pipes[0]);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        return ['exit_code' => proc_close($process), 'output' => $stdout, 'stderr' => $stderr];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function validSecretsEnv(): array
+    {
+        $requiredSecrets = [
+            'db_name' => 'test_db',
+            'db_user' => 'test_user',
+            'db_password' => 'dummy_pass',
+            'table_prefix' => 'wp_',
+            'auth_key' => 'dummy_auth_val',
+            'secure_auth_key' => 'dummy_secure_val',
+            'logged_in_key' => 'dummy_logged_val',
+            'nonce_key' => 'dummy_nonce_val',
+            'auth_salt' => 'dummy_auth_salt',
+            'secure_auth_salt' => 'dummy_secure_salt',
+            'logged_in_salt' => 'dummy_logged_salt',
+            'nonce_salt' => 'dummy_nonce_salt',
+        ];
+
+        $env = ['PATH' => (string) getenv('PATH')];
+
+        foreach ($requiredSecrets as $key => $val) {
+            $filePath = $this->testTmpDir . '/secrets/' . $key . '.txt';
+            file_put_contents($filePath, $val . "\r\n");
+            $env['WORDPRESS_' . strtoupper($key) . '_FILE'] = $filePath;
+        }
+
+        return $env;
     }
 
     private function removeDirectory(string $path): void
