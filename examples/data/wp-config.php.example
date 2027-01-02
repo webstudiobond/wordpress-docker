@@ -133,12 +133,6 @@ if (($postRevisions = getenv_docker('WORDPRESS_POST_REVISIONS')) !== '') {
 if (($disableCron = getenv_docker('WORDPRESS_DISABLE_CRON')) !== '') {
     define('DISABLE_WP_CRON', filter_var($disableCron, FILTER_VALIDATE_BOOLEAN));
 }
-if ($memoryLimit = getenv_docker('WORDPRESS_MEMORY_LIMIT')) {
-    define('WP_MEMORY_LIMIT', $memoryLimit);
-}
-if ($maxMemoryLimit = getenv_docker('WORDPRESS_MAX_MEMORY_LIMIT')) {
-    define('WP_MAX_MEMORY_LIMIT', $maxMemoryLimit);
-}
 if ($wpHome = getenv_docker('WORDPRESS_HOME')) {
     define('WP_HOME', $wpHome);
 }

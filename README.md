@@ -26,7 +26,7 @@ Production-ready, fully decoupled, and resource-efficient containerized WordPres
 ```text
 ├── docker-compose.yaml              # Production deployment manifest
 ├── .env                             # Host infrastructure variables (UID, GID, image versions)
-├── wordpress.env                    # WordPress application overrides (cron, URLs, memory, debug, etc.)
+├── wordpress.env                    # WordPress application overrides (cron, URLs, debug, etc.)
 ├── notifier.env                     # Optional (go-notifier): channels, routing rules, and limits
 ├── secrets/                         # Docker secrets directory (read-only group access)
 │   ├── db_name.txt                  # Database name
@@ -211,7 +211,7 @@ sudo nano /home/${SITE_USER}/.env
 
 See [examples/.env.example](examples/.env.example) for all available variables.
 
-Most WordPress application settings (cron, memory limits, URLs, debug mode, etc.) can be tuned in `wordpress.env` without editing `wp-config.php`:
+Most WordPress application settings (cron, URLs, debug mode, etc.) can be tuned in `wordpress.env` without editing `wp-config.php`:
 
 ```bash
 sudo nano /home/${SITE_USER}/wordpress.env
@@ -407,11 +407,30 @@ Control which platform MU-plugins are loaded using `WP_ENABLED_MU_PLUGINS` in `/
 
 ## Tuning PHP & Container Memory Limits
 
-If your workload requires adjusting PHP memory limits (e.g., for heavy WooCommerce imports or large media processing), limits must be updated **consistently** across three layers so that PHP-FPM workers never exceed the container cgroup ceiling (which would trigger a Linux kernel OOM kill):
+Memory limits are set per runtime, and the two settings are independent:
 
-1. **`wordpress.env`** — `WORDPRESS_MEMORY_LIMIT` (standard frontend limit) and `WORDPRESS_MAX_MEMORY_LIMIT` (administration and WP-CLI ceiling).
-2. **`docker-compose.yaml`** — `mem_limit` under the `wordpress` (and `wp-cli`) service definition.
-3. **`config/php/www.conf`** — FPM worker pool directives (`pm.max_children`) and `memory_limit` in `config/php/php.ini`.
+| Runtime | Where the limit is set | Default | Changeable at runtime |
+|---|---|---|---|
+| PHP-FPM: the whole site, front end and admin | `php_admin_value[memory_limit]` in `config/php/www.conf` | `512M` | No |
+| WP-CLI: `wp` commands and scheduled events | `memory_limit` in `config/php/php.ini` | `512M` | Yes |
+
+`memory_limit` in `config/php/php.ini` affects **WP-CLI only**. It has no effect on PHP-FPM: the pool directive overrides `php.ini` for every request. To change the limit for WordPress itself, including the admin area, edit `config/php/www.conf`; to change it for WP-CLI, edit `config/php/php.ini`.
+
+The locked pool value cannot be changed at runtime, so a plugin calling `ini_set('memory_limit', ...)` cannot disable the per-request cap: a runaway request ends with a PHP fatal error instead of growing until the kernel kills the worker. WordPress itself never needs more than `WP_MAX_MEMORY_LIMIT` (256M by default) and is unaffected; a plugin that genuinely requires more has to be accommodated in `config/php/www.conf`.
+
+The `WORDPRESS_MEMORY_LIMIT` and `WORDPRESS_MAX_MEMORY_LIMIT` variables are not supported in `wordpress.env`. The WordPress constants they define are lower bounds that WordPress applies through `ini_set()`, which the locked pool value disables under PHP-FPM, so they never affected WordPress itself. Change the limits in the files above instead.
+
+When raising a limit, keep it **consistent** with the container ceiling so that PHP-FPM workers never exceed it (which would trigger a Linux kernel OOM kill):
+
+* **`config/php/www.conf`** — `php_admin_value[memory_limit]` and the pool size (`pm.max_children`).
+* **`config/php/php.ini`** — `memory_limit` for WP-CLI runs.
+* **`docker-compose.yaml`** — `mem_limit` under the `wordpress` (and `wp-cli`) service definition.
+
+Restart the PHP-FPM container after changing `config/php/www.conf`; changes to `docker-compose.yaml` require `docker compose up -d`. WP-CLI picks up `config/php/php.ini` on every run.
+
+```bash
+docker compose restart wordpress
+```
 
 </details>
 
