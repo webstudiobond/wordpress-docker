@@ -458,6 +458,9 @@ and restarting the PHP-FPM container:
 docker compose restart wordpress
 ```
 
+### Secure PHP Session Cookies
+The stack is designed to sit behind the HTTPS edge, so native PHP session cookies are marked as secure by `session.cookie_secure` in `config/php/php.ini`. WordPress itself never starts a PHP session and is unaffected either way; the setting matters only to plugins that do. On a site served over plain HTTP on a hostname other than localhost, browsers do not return a secure cookie, so session-dependent plugin features stop persisting there. For such an environment set the directive to 0 and restart the PHP-FPM container.
+
 ### Wordfence WAF Integration (Zero `.user.ini` Mode)
 Web application firewalls like Wordfence traditionally attempt to install their pre-execution bootstrap script (`wordfence-waf.php`) via `.user.ini`.
 
