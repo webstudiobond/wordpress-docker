@@ -24,6 +24,9 @@ final class WpNotifyTest extends TestCase
         putenv('NOTIFY_SOCKET_PATH');
         putenv('NOTIFY_MAX_ATTACHMENT_SIZE_MB');
         putenv('NOTIFY_LOG_LEVEL');
+        putenv('NOTIFY_ALLOWED_ATTACHMENT_DIRS');
+        putenv('NOTIFY_ALLOWED_ATTACHMENT_EXTENSIONS');
+        putenv('WORDPRESS_CONTENT_DIR');
         $GLOBALS['test_fired_actions'] = [];
         $this->removeDirectory($this->testTmpDir);
         parent::tearDown();
@@ -191,7 +194,12 @@ final class WpNotifyTest extends TestCase
             return true;
         };
 
-        $mailer = new WpNotifyMailer(socketPath: $socketFile, transport: $transport);
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: $transport,
+            allowedAttachmentDirs: [$this->testTmpDir],
+            allowedAttachmentExtensions: ['txt', 'bin']
+        );
 
         $result = $mailer->send(
             to: 'admin@example.com',
@@ -232,7 +240,11 @@ final class WpNotifyTest extends TestCase
             return true;
         };
 
-        $mailer = new WpNotifyMailer(socketPath: $socketFile, transport: $transport);
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: $transport,
+            allowedAttachmentDirs: [$this->testTmpDir]
+        );
 
         $result = $mailer->send(
             to: 'admin@example.com',
@@ -284,10 +296,15 @@ final class WpNotifyTest extends TestCase
             return true;
         };
 
+        $logs = [];
         $mailer = new WpNotifyMailer(
             socketPath: $socketFile,
             maxAttachmentSizeMb: 1,
-            transport: $transport
+            transport: $transport,
+            logger: function (string $line) use (&$logs): void {
+                $logs[] = $line;
+            },
+            allowedAttachmentDirs: [$this->testTmpDir]
         );
 
         $attachments = [
@@ -318,6 +335,7 @@ final class WpNotifyTest extends TestCase
         $this->assertIsArray($capturedPayload);
         $this->assertCount(1, $capturedPayload['attachments']);
         $this->assertSame('valid.txt', $capturedPayload['attachments'][0]['filename']);
+        $this->assertNotEmpty($logs);
 
         $invalidSocketMailer = new WpNotifyMailer(
             socketPath: '../invalid/socket.sock',
@@ -347,7 +365,9 @@ final class WpNotifyTest extends TestCase
         $mailer = new WpNotifyMailer(
             socketPath: $socketFile,
             maxAttachmentSizeMb: 0,
-            transport: $transport
+            transport: $transport,
+            allowedAttachmentDirs: [$this->testTmpDir],
+            allowedAttachmentExtensions: ['bin']
         );
 
         $result = $mailer->send(
@@ -387,7 +407,16 @@ final class WpNotifyTest extends TestCase
             return true;
         };
 
-        $mailer = new WpNotifyMailer(socketPath: $socketFile, transport: $transport);
+        $logs = [];
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: $transport,
+            logger: function (string $line) use (&$logs): void {
+                $logs[] = $line;
+            },
+            allowedAttachmentDirs: [$this->testTmpDir],
+            allowedAttachmentExtensions: ['bin']
+        );
 
         $result = $mailer->send(
             to: 'admin@example.com',
@@ -399,6 +428,8 @@ final class WpNotifyTest extends TestCase
         $this->assertTrue($result);
         $this->assertIsArray($capturedPayload);
         $this->assertSame([], $capturedPayload['attachments']);
+        $this->assertCount(1, $logs);
+        $this->assertStringContainsString('size limit', $logs[0]);
     }
 
     public function testInvalidMaxAttachmentSizeEnvFallsBackToDefault(): void
@@ -421,7 +452,11 @@ final class WpNotifyTest extends TestCase
             return true;
         };
 
-        $mailer = new WpNotifyMailer(socketPath: $socketFile, transport: $transport);
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: $transport,
+            allowedAttachmentDirs: [$this->testTmpDir]
+        );
 
         $result = $mailer->send(
             to: 'admin@example.com',
@@ -497,7 +532,9 @@ final class WpNotifyTest extends TestCase
         $mailer = new WpNotifyMailer(
             socketPath: $socketFile,
             transport: $transport,
-            mimeDetector: fn(string $path): false => false
+            mimeDetector: fn(string $path): false => false,
+            allowedAttachmentDirs: [$this->testTmpDir],
+            allowedAttachmentExtensions: ['unknown']
         );
 
         $result = $mailer->send(
@@ -767,6 +804,395 @@ final class WpNotifyTest extends TestCase
         }
     }
 
+    #[RunInSeparateProcess]
+    public function testDefaultUploadsDirResolutionFromWpContentDirConstant(): void
+    {
+        $contentDir = $this->testTmpDir . '/custom-content';
+        $uploadsDir = $contentDir . '/uploads';
+        mkdir($uploadsDir, 0700, true);
+        define('WP_CONTENT_DIR', $contentDir);
+
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $validFile = $uploadsDir . '/resume.pdf';
+        file_put_contents($validFile, '%PDF-1.4 sample');
+
+        $contentRootFile = $contentDir . '/secret.txt';
+        file_put_contents($contentRootFile, 'should be blocked');
+
+        /** @var array<string, mixed>|null $capturedPayload */
+        $capturedPayload = null;
+        $logs = [];
+
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: static function (string $socket, string $payload) use (&$capturedPayload): bool {
+                /** @var array<string, mixed> $decoded */
+                $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+                $capturedPayload = $decoded;
+                return true;
+            },
+            logger: static function (string $line) use (&$logs): void {
+                $logs[] = $line;
+            }
+        );
+
+        $this->assertTrue($mailer->send(
+            to: 'hr@example.com',
+            subject: 'Application',
+            message: 'Resume attached',
+            attachments: [$validFile, $contentRootFile]
+        ));
+
+        $this->assertIsArray($capturedPayload);
+        $this->assertCount(1, $capturedPayload['attachments']);
+        $this->assertSame('resume.pdf', $capturedPayload['attachments'][0]['filename']);
+        $this->assertCount(1, $logs);
+        $this->assertStringContainsString('directory not allowed', $logs[0]);
+    }
+
+    #[RunInSeparateProcess]
+    public function testDefaultUploadsDirFallbackFromWordpressContentDirEnv(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $file = $this->testTmpDir . '/outside.pdf';
+        file_put_contents($file, '%PDF-1.4 sample');
+
+        $cases = [
+            'app',
+            '../evil',
+            'wp-admin',
+        ];
+
+        foreach ($cases as $envValue) {
+            putenv('WORDPRESS_CONTENT_DIR=' . $envValue);
+            $logs = [];
+            $mailer = new WpNotifyMailer(
+                socketPath: $socketFile,
+                transport: static fn(): bool => true,
+                logger: static function (string $line) use (&$logs): void {
+                    $logs[] = $line;
+                }
+            );
+
+            $this->assertTrue($mailer->send(
+                to: 'admin@example.com',
+                subject: 'Fallback Env Test',
+                message: 'Body',
+                attachments: [$file]
+            ));
+            $this->assertCount(1, $logs);
+            $this->assertStringContainsString('directory not allowed', $logs[0]);
+        }
+    }
+
+    public function testSiblingPrefixAndSymlinkedSubdirectoryAreRejected(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $allowedDir = $this->testTmpDir . '/allowed';
+        $siblingDir = $this->testTmpDir . '/allowed-evil';
+        $outsideDir = $this->testTmpDir . '/outside';
+        mkdir($allowedDir, 0700, true);
+        mkdir($siblingDir, 0700, true);
+        mkdir($outsideDir, 0700, true);
+
+        $validFile = $allowedDir . '/ok.pdf';
+        file_put_contents($validFile, '%PDF-1.4 ok');
+
+        $siblingFile = $siblingDir . '/evil.pdf';
+        file_put_contents($siblingFile, '%PDF-1.4 evil');
+
+        $outsideFile = $outsideDir . '/ext.pdf';
+        file_put_contents($outsideFile, '%PDF-1.4 ext');
+
+        $linkedSubdir = $allowedDir . '/linkdir';
+        symlink($outsideDir, $linkedSubdir);
+
+        /** @var array<string, mixed>|null $capturedPayload */
+        $capturedPayload = null;
+        $logs = [];
+
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            transport: static function (string $socket, string $payload) use (&$capturedPayload): bool {
+                /** @var array<string, mixed> $decoded */
+                $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+                $capturedPayload = $decoded;
+                return true;
+            },
+            logger: static function (string $line) use (&$logs): void {
+                $logs[] = $line;
+            },
+            allowedAttachmentDirs: [$allowedDir, $linkedSubdir]
+        );
+
+        $this->assertTrue($mailer->send(
+            to: 'admin@example.com',
+            subject: 'Boundary Test',
+            message: 'Body',
+            attachments: [$validFile, $siblingFile, $linkedSubdir . '/ext.pdf']
+        ));
+
+        $this->assertIsArray($capturedPayload);
+        $this->assertCount(1, $capturedPayload['attachments']);
+        $this->assertSame('ok.pdf', $capturedPayload['attachments'][0]['filename']);
+        $this->assertCount(2, $logs);
+        $this->assertStringContainsString('directory not allowed', $logs[0]);
+        $this->assertStringContainsString('directory not allowed', $logs[1]);
+    }
+
+    #[RunInSeparateProcess]
+    public function testAllowedAttachmentDirsEnvModesAndHardCeilings(): void
+    {
+        $outerDir = $this->testTmpDir . '/outer';
+        $contentDir = $outerDir . '/content';
+        $uploadsDir = $contentDir . '/uploads';
+        $extraDir = $this->testTmpDir . '/extra';
+        mkdir($uploadsDir, 0700, true);
+        mkdir($extraDir, 0700, true);
+        $linkToOuter = $this->testTmpDir . '/link-outer';
+        symlink($outerDir, $linkToOuter);
+        define('WP_CONTENT_DIR', $contentDir);
+
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $defaultFile = $uploadsDir . '/default.pdf';
+        file_put_contents($defaultFile, '%PDF-1.4 default');
+
+        $extraFile = $extraDir . '/extra.pdf';
+        file_put_contents($extraFile, '%PDF-1.4 extra');
+
+        $contentRootFile = $contentDir . '/root.txt';
+        file_put_contents($contentRootFile, 'root blocked');
+
+        $cases = [
+            [
+                'env' => 'none',
+                'expected' => [],
+            ],
+            [
+                'env' => 'NONE',
+                'expected' => [],
+            ],
+            [
+                'env' => ':' . $extraDir . '::',
+                'expected' => ['default.pdf', 'extra.pdf'],
+            ],
+            [
+                'env' => $extraDir,
+                'expected' => ['extra.pdf'],
+            ],
+            [
+                'env' => implode(':', [
+                    '/',
+                    '/private',
+                    '/var',
+                    '/var/www',
+                    '/var/www/html',
+                    '/tmp',
+                    '/var/www/tmp',
+                    $contentDir,
+                    $linkToOuter . '/content',
+                    '/etc',
+                    '/run/secrets',
+                    '/var/www/.wp-cli',
+                ]),
+                'expected' => [],
+            ],
+        ];
+
+        foreach ($cases as $case) {
+            putenv('NOTIFY_ALLOWED_ATTACHMENT_DIRS=' . $case['env']);
+            /** @var array<string, mixed>|null $capturedPayload */
+            $capturedPayload = null;
+            $logs = [];
+
+            $mailer = new WpNotifyMailer(
+                socketPath: $socketFile,
+                transport: static function (string $socket, string $payload) use (&$capturedPayload): bool {
+                    /** @var array<string, mixed> $decoded */
+                    $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+                    $capturedPayload = $decoded;
+                    return true;
+                },
+                logger: static function (string $line) use (&$logs): void {
+                    $logs[] = $line;
+                }
+            );
+
+            $this->assertTrue($mailer->send(
+                to: 'admin@example.com',
+                subject: 'Env Dirs Mode',
+                message: 'Body',
+                attachments: [$defaultFile, $extraFile, $contentRootFile]
+            ));
+
+            $this->assertIsArray($capturedPayload);
+            /** @var list<array{filename: string}> $attachments */
+            $attachments = $capturedPayload['attachments'];
+            $names = array_column($attachments, 'filename');
+            $this->assertSame($case['expected'], $names, 'Failed for env=' . $case['env']);
+        }
+    }
+
+    public function testAllowedAttachmentExtensionsDefaultModesAndHardCeilings(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $files = [
+            'report.pdf',
+            'cv.docx',
+            'photo.webp',
+            'export.csv',
+            'notes.txt',
+            'archive.zip',
+            'invoice.xml',
+            'data.json',
+            'debug.log',
+            'copy.bak',
+            'shell.php',
+            'script.php9',
+            'dump.sql',
+            'sess_abc123',
+            'sess_abc123.txt',
+            'noext',
+            '.htaccess',
+        ];
+
+        $paths = [];
+        foreach ($files as $name) {
+            $full = $this->testTmpDir . '/' . $name;
+            file_put_contents($full, 'content-' . $name);
+            $paths[] = $full;
+        }
+
+        $cases = [
+            [
+                'env' => null,
+                'expected' => ['report.pdf', 'cv.docx', 'photo.webp', 'export.csv', 'notes.txt'],
+            ],
+            [
+                'env' => 'none',
+                'expected' => [],
+            ],
+            [
+                'env' => ':zip:xml::',
+                'expected' => [
+                    'report.pdf',
+                    'cv.docx',
+                    'photo.webp',
+                    'export.csv',
+                    'notes.txt',
+                    'archive.zip',
+                    'invoice.xml',
+                ],
+            ],
+            [
+                'env' => 'pdf:docx',
+                'expected' => ['report.pdf', 'cv.docx'],
+            ],
+            [
+                'env' => ':php:php9:phtml:phar:env:log:bak:sql:htaccess:*:toolongext12',
+                'expected' => ['report.pdf', 'cv.docx', 'photo.webp', 'export.csv', 'notes.txt'],
+            ],
+        ];
+
+        foreach ($cases as $case) {
+            if ($case['env'] === null) {
+                putenv('NOTIFY_ALLOWED_ATTACHMENT_EXTENSIONS');
+            } else {
+                putenv('NOTIFY_ALLOWED_ATTACHMENT_EXTENSIONS=' . $case['env']);
+            }
+
+            /** @var array<string, mixed>|null $capturedPayload */
+            $capturedPayload = null;
+            $logs = [];
+
+            $mailer = new WpNotifyMailer(
+                socketPath: $socketFile,
+                transport: static function (string $socket, string $payload) use (&$capturedPayload): bool {
+                    /** @var array<string, mixed> $decoded */
+                    $decoded = json_decode($payload, true, 512, JSON_THROW_ON_ERROR);
+                    $capturedPayload = $decoded;
+                    return true;
+                },
+                logger: static function (string $line) use (&$logs): void {
+                    $logs[] = $line;
+                },
+                allowedAttachmentDirs: [$this->testTmpDir]
+            );
+
+            $this->assertTrue($mailer->send(
+                to: 'admin@example.com',
+                subject: 'Ext Modes Test',
+                message: 'Body',
+                attachments: $paths
+            ));
+
+            $this->assertIsArray($capturedPayload);
+            /** @var list<array{filename: string}> $attachments */
+            $attachments = $capturedPayload['attachments'];
+            $names = array_column($attachments, 'filename');
+            $this->assertSame($case['expected'], $names, 'Failed for env=' . ($case['env'] ?? 'default'));
+        }
+    }
+
+    public function testRejectionLoggingAtInfoLevelSanitizesPathsAndSkipsEmpty(): void
+    {
+        $socketFile = $this->testTmpDir . '/notify.sock';
+        touch($socketFile);
+
+        $logs = [];
+        $mailer = new WpNotifyMailer(
+            socketPath: $socketFile,
+            maxAttachmentSizeMb: 1,
+            transport: static fn(): bool => true,
+            logLevel: 'info',
+            logger: static function (string $line) use (&$logs): void {
+                $logs[] = $line;
+            },
+            allowedAttachmentDirs: [$this->testTmpDir]
+        );
+
+        $this->assertTrue($mailer->send('admin@example.com', 'Empty Atts', 'Body', '', ''));
+        $this->assertTrue($mailer->send('admin@example.com', 'Whitespace Atts', 'Body', '', ['   ', '']));
+        $this->assertSame([], $logs);
+
+        $oversizedFile = $this->testTmpDir . '/big.pdf';
+        $fp = fopen($oversizedFile, 'w');
+        $this->assertIsResource($fp);
+        fseek($fp, 2 * 1024 * 1024);
+        fwrite($fp, "\x00");
+        fclose($fp);
+
+        $crlfPath = $this->testTmpDir . "/bad\r\nname.php";
+        $longPath = $this->testTmpDir . '/' . str_repeat('a', 320) . '.php';
+
+        $this->assertTrue($mailer->send(
+            to: 'admin@example.com',
+            subject: 'Log Sanitization',
+            message: 'Body',
+            attachments: [$crlfPath, $longPath, $oversizedFile]
+        ));
+
+        $this->assertCount(3, $logs);
+        $this->assertStringContainsString('wp-notify attachment rejected', $logs[0]);
+        $this->assertStringNotContainsString("\r", $logs[0]);
+        $this->assertStringNotContainsString("\n", $logs[0]);
+
+        $prefixLen = strlen('wp-notify attachment rejected (blocked extension): ');
+        $this->assertSame(256, strlen($logs[1]) - $prefixLen);
+
+        $this->assertStringContainsString('wp-notify attachment rejected (size limit):', $logs[2]);
+    }
+
     private function removeDirectory(string $path): void
     {
         if (!is_dir($path)) {
@@ -784,7 +1210,7 @@ final class WpNotifyTest extends TestCase
             }
 
             $fullPath = $path . '/' . $item;
-            if (is_dir($fullPath)) {
+            if (!is_link($fullPath) && is_dir($fullPath)) {
                 $this->removeDirectory($fullPath);
             } else {
                 @unlink($fullPath);

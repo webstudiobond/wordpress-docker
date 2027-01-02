@@ -22,10 +22,52 @@ namespace WordPressDocker\Notify {
             '/sys/',
             '/dev/',
             '/root/',
+            '/usr/',
+            '/var/www/.wp-cli/',
+        ];
+
+        private const array BLOCKED_ALLOWED_DIR_EXACT = [
+            '',
+            '/private',
+            '/var',
+            '/private/var',
+            '/var/www',
+            '/var/www/html',
+            '/tmp',
+            '/private/tmp',
+            '/var/www/tmp',
+        ];
+
+        private const array DEFAULT_ALLOWED_ATTACHMENT_EXTENSIONS = [
+            'pdf',
+            'doc',
+            'docx',
+            'xls',
+            'xlsx',
+            'ppt',
+            'pptx',
+            'odt',
+            'ods',
+            'rtf',
+            'txt',
+            'csv',
+            'jpg',
+            'jpeg',
+            'png',
+            'gif',
+            'webp',
+            'avif',
+            'heic',
         ];
 
         private const array BLOCKED_ATTACHMENT_EXTENSIONS = [
             'php',
+            'php3',
+            'php4',
+            'php5',
+            'php7',
+            'php8',
+            'pht',
             'phtml',
             'phar',
             'inc',
@@ -33,11 +75,32 @@ namespace WordPressDocker\Notify {
             'ini',
             'conf',
             'sh',
+            'bash',
+            'cgi',
+            'pl',
+            'py',
+            'rb',
+            'jsp',
+            'asp',
+            'aspx',
             'key',
             'pem',
             'crt',
+            'p12',
+            'pfx',
             'sock',
             'sql',
+            'sqlite',
+            'sqlite3',
+            'db',
+            'log',
+            'bak',
+            'old',
+            'orig',
+            'swp',
+            'swo',
+            'htaccess',
+            'htpasswd',
         ];
 
         /**
@@ -45,6 +108,8 @@ namespace WordPressDocker\Notify {
          * @param (callable(string): (string|false))|null $mimeDetector
          * @param (callable(string): void)|null $logger
          * @param (callable(\CurlHandle): array{string|bool, int, string})|null $curlExecutor
+         * @param list<string>|null $allowedAttachmentDirs
+         * @param list<string>|null $allowedAttachmentExtensions
          */
         public function __construct(
             private readonly ?string $socketPath = null,
@@ -53,7 +118,9 @@ namespace WordPressDocker\Notify {
             private readonly mixed $mimeDetector = null,
             private readonly ?string $logLevel = null,
             private readonly mixed $logger = null,
-            private readonly mixed $curlExecutor = null
+            private readonly mixed $curlExecutor = null,
+            private readonly ?array $allowedAttachmentDirs = null,
+            private readonly ?array $allowedAttachmentExtensions = null
         ) {
         }
 
@@ -238,25 +305,48 @@ namespace WordPressDocker\Notify {
             $maxBytes = $this->resolveMaxBytes();
             $rawAttachments = \is_array($attachments) ? $attachments : [$attachments];
             $parsed = [];
+            $allowedDirs = null;
+            $allowedExtensions = null;
 
             foreach ($rawAttachments as $attPath) {
                 $path = \trim((string) $attPath);
-                if (!$this->isAllowedAttachmentPath($path)) {
+                if ($path === '') {
                     continue;
                 }
 
-                $size = \filesize($path);
+                $allowedDirs ??= $this->resolveAllowedAttachmentDirs();
+                $allowedExtensions ??= $this->resolveAllowedAttachmentExtensions();
+
+                [$realPath, $rejectReason] = $this->resolveAllowedAttachmentPath(
+                    $path,
+                    $allowedDirs,
+                    $allowedExtensions
+                );
+                if ($realPath === null) {
+                    $this->log(\sprintf(
+                        'wp-notify attachment rejected (%s): %s',
+                        $rejectReason,
+                        $this->sanitizeLogPath($path)
+                    ));
+                    continue;
+                }
+
+                $size = \filesize($realPath);
                 if ($size === false || ($maxBytes > 0 && $size > $maxBytes)) {
+                    $this->log(\sprintf(
+                        'wp-notify attachment rejected (size limit): %s',
+                        $this->sanitizeLogPath($path)
+                    ));
                     continue;
                 }
 
-                $content = \file_get_contents($path);
+                $content = \file_get_contents($realPath);
                 \assert($content !== false);
 
-                $mimeType = $this->detectMimeType($path);
+                $mimeType = $this->detectMimeType($realPath);
 
                 $parsed[] = [
-                    'filename' => \basename($path),
+                    'filename' => \basename($realPath),
                     'mime_type' => $mimeType,
                     'content_base64' => \base64_encode($content),
                 ];
@@ -265,38 +355,282 @@ namespace WordPressDocker\Notify {
             return $parsed;
         }
 
-        private function isAllowedAttachmentPath(string $path): bool
-        {
-            if (
-                !\str_starts_with($path, '/')
-                || \str_starts_with($path, '//')
-                || \str_contains($path, '..')
-                || \str_contains($path, "\0")
-                || \is_link($path)
-            ) {
-                return false;
+        /**
+         * @param list<string> $allowedDirs
+         * @param list<string> $allowedExtensions
+         * @return array{?string, string}
+         */
+        private function resolveAllowedAttachmentPath(
+            string $path,
+            array $allowedDirs,
+            array $allowedExtensions
+        ): array {
+            if (!$this->isSafeAbsolutePath($path)) {
+                return [null, 'invalid path'];
+            }
+
+            if ($this->matchesBlockedPrefix($path)) {
+                return [null, 'blocked prefix'];
+            }
+
+            $lexicalError = $this->validateFilenameAndExtension(\basename($path), $allowedExtensions);
+            if ($lexicalError !== null) {
+                return [null, $lexicalError];
+            }
+
+            if ($allowedDirs === []) {
+                return [null, 'directory not allowed'];
+            }
+
+            if (\is_link($path)) {
+                return [null, 'symlink not allowed'];
             }
 
             $realPath = \realpath($path);
-            $resolved = $realPath !== false ? $realPath : $path;
-
-            foreach (self::BLOCKED_ATTACHMENT_PREFIXES as $prefix) {
-                if (\str_starts_with($path, $prefix) || \str_starts_with($resolved, $prefix)) {
-                    return false;
-                }
+            if ($realPath === false || !\is_file($realPath) || !\is_readable($realPath)) {
+                return [null, 'file unreadable'];
             }
 
-            $filename = \basename($resolved);
-            if (\str_starts_with($filename, '.') || \stripos($filename, 'wp-config') !== false) {
-                return false;
+            if (!$this->isWithinAllowedDirs($realPath, $allowedDirs)) {
+                return [null, 'directory not allowed'];
+            }
+
+            return [$realPath, ''];
+        }
+
+        /**
+         * @param list<string> $allowedExtensions
+         */
+        private function validateFilenameAndExtension(string $filename, array $allowedExtensions): ?string
+        {
+            if (
+                $filename === ''
+                || \str_starts_with($filename, '.')
+                || \stripos($filename, 'wp-config') !== false
+                || \stripos($filename, 'sess_') === 0
+            ) {
+                return 'blocked filename';
             }
 
             $ext = \strtolower(\pathinfo($filename, PATHINFO_EXTENSION));
-            if ($ext !== '' && \in_array($ext, self::BLOCKED_ATTACHMENT_EXTENSIONS, true)) {
+            if ($ext === '') {
+                return 'missing extension';
+            }
+
+            if (!$this->isPermittedExtensionToken($ext)) {
+                return 'blocked extension';
+            }
+
+            if (!\in_array($ext, $allowedExtensions, true)) {
+                return 'extension not allowed';
+            }
+
+            return null;
+        }
+
+        /**
+         * @return list<string>
+         */
+        private function resolveAllowedAttachmentDirs(): array
+        {
+            $contentDir = $this->resolveDefaultContentDir();
+            $candidates = $this->resolveScopedList(
+                $this->allowedAttachmentDirs,
+                'NOTIFY_ALLOWED_ATTACHMENT_DIRS',
+                [$contentDir . '/uploads']
+            );
+
+            $blockedExact = self::BLOCKED_ALLOWED_DIR_EXACT;
+            $normalizedContentDir = \rtrim($contentDir, '/');
+            $blockedExact[] = $normalizedContentDir;
+            if (!$this->matchesBlockedPrefix($normalizedContentDir . '/')) {
+                $realContentDir = \realpath($normalizedContentDir);
+                if ($realContentDir !== false) {
+                    $blockedExact[] = \rtrim($realContentDir, '/');
+                }
+            }
+
+            $resolvedDirs = [];
+            foreach ($candidates as $candidate) {
+                $trimmed = \rtrim(\trim($candidate), '/');
+                if (
+                    !$this->isSafeAbsolutePath($trimmed)
+                    || $this->matchesBlockedPrefix($trimmed . '/')
+                    || \in_array($trimmed, $blockedExact, true)
+                ) {
+                    continue;
+                }
+
+                if (\is_link($trimmed)) {
+                    continue;
+                }
+
+                $realDir = \realpath($trimmed);
+                if ($realDir === false || !\is_dir($realDir)) {
+                    continue;
+                }
+
+                $normalizedReal = \rtrim($realDir, '/');
+                if (
+                    $this->matchesBlockedPrefix($normalizedReal . '/')
+                    || \in_array($normalizedReal, $blockedExact, true)
+                ) {
+                    continue;
+                }
+
+                $resolvedDirs[] = $normalizedReal . '/';
+            }
+
+            return \array_values(\array_unique($resolvedDirs));
+        }
+
+        /**
+         * @return list<string>
+         */
+        private function resolveAllowedAttachmentExtensions(): array
+        {
+            $candidates = $this->resolveScopedList(
+                $this->allowedAttachmentExtensions,
+                'NOTIFY_ALLOWED_ATTACHMENT_EXTENSIONS',
+                self::DEFAULT_ALLOWED_ATTACHMENT_EXTENSIONS
+            );
+
+            $extensions = [];
+            foreach ($candidates as $candidate) {
+                $normalized = \strtolower(\trim($candidate));
+                if ($this->isPermittedExtensionToken($normalized)) {
+                    $extensions[] = $normalized;
+                }
+            }
+
+            return \array_values(\array_unique($extensions));
+        }
+
+        private function isPermittedExtensionToken(string $ext): bool
+        {
+            if (\preg_match('/^[a-z0-9]{1,10}$/', $ext) !== 1) {
                 return false;
             }
 
-            return $realPath !== false && \is_file($realPath) && \is_readable($realPath);
+            if (\preg_match('/^ph(?:p\d*|t|tml|ar)$/', $ext) === 1) {
+                return false;
+            }
+
+            return !\in_array($ext, self::BLOCKED_ATTACHMENT_EXTENSIONS, true);
+        }
+
+        private function matchesBlockedPrefix(string $path): bool
+        {
+            foreach (self::BLOCKED_ATTACHMENT_PREFIXES as $prefix) {
+                if (\str_starts_with($path, $prefix)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /**
+         * @param list<string> $allowedDirs
+         */
+        private function isWithinAllowedDirs(string $realPath, array $allowedDirs): bool
+        {
+            foreach ($allowedDirs as $dir) {
+                if (\str_starts_with($realPath, $dir)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private function isSafeAbsolutePath(string $path): bool
+        {
+            return \str_starts_with($path, '/')
+                && !\str_starts_with($path, '//')
+                && !\str_contains($path, '..')
+                && !\str_contains($path, "\0");
+        }
+
+        private function resolveDefaultContentDir(): string
+        {
+            if (\defined('WP_CONTENT_DIR')) {
+                $trimmed = \rtrim(\trim(\constant('WP_CONTENT_DIR')), '/');
+                if ($this->isSafeAbsolutePath($trimmed)) {
+                    return $trimmed;
+                }
+            }
+
+            $folder = 'wp-content';
+            $envContentDir = $this->readEnv('WORDPRESS_CONTENT_DIR');
+            if ($envContentDir !== null) {
+                $cleaned = \trim($envContentDir, "/\\ \t\n\r\0\x0B");
+                if (
+                    \basename($cleaned) === $cleaned
+                    && !\in_array($cleaned, ['', '.', '..', 'wp-admin', 'wp-includes'], true)
+                ) {
+                    $folder = $cleaned;
+                }
+            }
+
+            return '/var/www/html/' . $folder;
+        }
+
+        /**
+         * @param list<string>|null $override
+         * @param list<string> $defaults
+         * @return list<string>
+         */
+        private function resolveScopedList(?array $override, string $envName, array $defaults): array
+        {
+            if ($override !== null) {
+                return $override;
+            }
+
+            $raw = $this->readEnv($envName);
+            if ($raw === null) {
+                return $defaults;
+            }
+
+            if (\strtolower($raw) === 'none') {
+                return [];
+            }
+
+            $appendToDefaults = \str_starts_with($raw, ':');
+            $tokens = [];
+            foreach (\explode(':', $raw) as $part) {
+                $trimmed = \trim($part);
+                if ($trimmed !== '') {
+                    $tokens[] = $trimmed;
+                }
+            }
+
+            if ($appendToDefaults) {
+                return \array_values(\array_unique(\array_merge($defaults, $tokens)));
+            }
+
+            return \array_values(\array_unique($tokens));
+        }
+
+        private function readEnv(string $name): ?string
+        {
+            $value = \getenv($name, true);
+            if ($value === false) {
+                return null;
+            }
+
+            $trimmed = \trim($value);
+            return $trimmed !== '' ? $trimmed : null;
+        }
+
+        private function sanitizeLogPath(string $path): string
+        {
+            $cleaned = \str_replace(["\r", "\n", "\0"], '', $path);
+            if (\strlen($cleaned) > 256) {
+                return \substr($cleaned, 0, 256);
+            }
+
+            return $cleaned;
         }
 
         private function detectMimeType(string $path): string
@@ -320,8 +654,8 @@ namespace WordPressDocker\Notify {
             if ($this->maxAttachmentSizeMb !== null) {
                 $maxMb = $this->maxAttachmentSizeMb;
             } else {
-                $envMaxMb = \getenv('NOTIFY_MAX_ATTACHMENT_SIZE_MB', true);
-                if ($envMaxMb !== false && \is_numeric($envMaxMb)) {
+                $envMaxMb = $this->readEnv('NOTIFY_MAX_ATTACHMENT_SIZE_MB');
+                if ($envMaxMb !== null && \is_numeric($envMaxMb)) {
                     $maxMb = (int) $envMaxMb;
                 }
             }
@@ -334,18 +668,10 @@ namespace WordPressDocker\Notify {
             if ($this->socketPath !== null) {
                 $candidate = \trim($this->socketPath);
             } else {
-                $envSocket = \getenv('NOTIFY_SOCKET_PATH', true);
-                $candidate = (\is_string($envSocket) && \trim($envSocket) !== '')
-                    ? \trim($envSocket)
-                    : '/var/run/sockets/notify/notify.sock';
+                $candidate = $this->readEnv('NOTIFY_SOCKET_PATH') ?? '/var/run/sockets/notify/notify.sock';
             }
 
-            if (
-                !\str_starts_with($candidate, '/')
-                || \str_starts_with($candidate, '//')
-                || \str_contains($candidate, '..')
-                || \str_contains($candidate, "\0")
-            ) {
+            if (!$this->isSafeAbsolutePath($candidate)) {
                 return '';
             }
 
@@ -400,8 +726,8 @@ namespace WordPressDocker\Notify {
                 return \strtolower(\trim($this->logLevel)) === 'debug';
             }
 
-            $envLevel = \getenv('NOTIFY_LOG_LEVEL', true);
-            return $envLevel !== false && \strtolower(\trim($envLevel)) === 'debug';
+            $envLevel = $this->readEnv('NOTIFY_LOG_LEVEL');
+            return $envLevel !== null && \strtolower($envLevel) === 'debug';
         }
 
         private function log(string $message): void
