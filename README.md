@@ -221,7 +221,7 @@ See [examples/wordpress.env.example](examples/wordpress.env.example) for all ava
 
 ### 7. Mail & Push Notifications (go-notifier)
 
-The PHP-FPM container is strictly hardened (`read_only: true`, `cap_drop: [ALL]`) and does **not** contain a local mail transfer agent (MTA) such as `sendmail` or `postfix`. Standard PHP `mail()` execution is disabled. Without an email relay, WordPress cannot deliver critical administrative messages:
+The PHP-FPM container is strictly hardened: it runs on a read-only root filesystem with all Linux capabilities dropped, and it ships without a mail transfer agent such as sendmail or postfix. With nothing in the image able to deliver mail, PHP's built-in mail function always fails at runtime. Outgoing mail is therefore routed through go-notifier, described below. Without it, WordPress cannot deliver critical administrative messages:
 * Password recovery emails for administrators and users
 * PHP fatal error Recovery Mode access links
 * Security plugin alerts (e.g. Wordfence attack warnings)
@@ -407,26 +407,26 @@ Control which platform MU-plugins are loaded using `WP_ENABLED_MU_PLUGINS` in `/
 
 ## Tuning PHP & Container Memory Limits
 
-Memory limits are set per runtime, and the two settings are independent:
+Memory limits are set separately for each runtime, and the two settings do not affect each other:
 
-| Runtime | Where the limit is set | Default | Changeable at runtime |
+| Runtime | Where the limit lives | Default | Changeable at runtime |
 |---|---|---|---|
-| PHP-FPM: the whole site, front end and admin | `php_admin_value[memory_limit]` in `config/php/www.conf` | `512M` | No |
-| WP-CLI: `wp` commands and scheduled events | `memory_limit` in `config/php/php.ini` | `512M` | Yes |
+| PHP-FPM: the whole site, front end and admin | config/php/www.conf | 512M | No |
+| WP-CLI: wp commands and scheduled events | config/php/php.ini | 512M | Yes |
 
-`memory_limit` in `config/php/php.ini` affects **WP-CLI only**. It has no effect on PHP-FPM: the pool directive overrides `php.ini` for every request. To change the limit for WordPress itself, including the admin area, edit `config/php/www.conf`; to change it for WP-CLI, edit `config/php/php.ini`.
+The memory limit in php.ini applies to WP-CLI only. It has no effect on WordPress itself, including the admin area: under PHP-FPM the pool setting in www.conf takes precedence on every request. To raise the limit for the site, edit www.conf; to raise it for WP-CLI, edit php.ini.
 
-The locked pool value cannot be changed at runtime, so a plugin calling `ini_set('memory_limit', ...)` cannot disable the per-request cap: a runaway request ends with a PHP fatal error instead of growing until the kernel kills the worker. WordPress itself never needs more than `WP_MAX_MEMORY_LIMIT` (256M by default) and is unaffected; a plugin that genuinely requires more has to be accommodated in `config/php/www.conf`.
+The pool value is locked and cannot be changed at runtime, so a plugin cannot lift or remove the per-request cap on its own. A runaway request ends with a PHP fatal error instead of growing until the kernel kills the worker. WordPress itself never needs more than 256M and is unaffected; a plugin that genuinely requires more has to be accommodated in www.conf.
 
-The `WORDPRESS_MEMORY_LIMIT` and `WORDPRESS_MAX_MEMORY_LIMIT` variables are not supported in `wordpress.env`. The WordPress constants they define are lower bounds that WordPress applies through `ini_set()`, which the locked pool value disables under PHP-FPM, so they never affected WordPress itself. Change the limits in the files above instead.
+The WORDPRESS_MEMORY_LIMIT and WORDPRESS_MAX_MEMORY_LIMIT variables are not supported in wordpress.env. The WordPress constants they set are lower bounds that WordPress applies by raising the PHP limit at runtime, which the locked pool value prevents, so they never affected the site itself. Change the limits in the files above instead.
 
-When raising a limit, keep it **consistent** with the container ceiling so that PHP-FPM workers never exceed it (which would trigger a Linux kernel OOM kill):
+When you raise a limit, keep it consistent with the container ceiling so that PHP-FPM workers never exceed it, which would trigger an out-of-memory kill by the kernel:
 
-* **`config/php/www.conf`** — `php_admin_value[memory_limit]` and the pool size (`pm.max_children`).
-* **`config/php/php.ini`** — `memory_limit` for WP-CLI runs.
-* **`docker-compose.yaml`** — `mem_limit` under the `wordpress` (and `wp-cli`) service definition.
+* config/php/www.conf: the locked memory limit and the pool size, pm.max_children.
+* config/php/php.ini: the memory limit for WP-CLI runs.
+* docker-compose.yaml: the memory limit of the wordpress and wp-cli services.
 
-Restart the PHP-FPM container after changing `config/php/www.conf`; changes to `docker-compose.yaml` require `docker compose up -d`. WP-CLI picks up `config/php/php.ini` on every run.
+Restart the PHP-FPM container after changing www.conf, and run docker compose up -d after changing docker-compose.yaml. WP-CLI picks up php.ini on every run.
 
 ```bash
 docker compose restart wordpress

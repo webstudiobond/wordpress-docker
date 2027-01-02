@@ -512,7 +512,7 @@ final class GutenbergControl
             return ($this->envGetter)($name);
         }
 
-        return \getenv($name);
+        return \getenv($name, true);
     }
 
     private function getCurrentUser(): ?object

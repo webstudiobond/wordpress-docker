@@ -908,7 +908,7 @@ final class Plugin
             return ($this->envGetter)($name);
         }
 
-        return \getenv($name);
+        return \getenv($name, true);
     }
 
     /**
